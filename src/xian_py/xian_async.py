@@ -773,10 +773,18 @@ class XianAsync:
                 contract, function, kwargs, reservation.nonce
             )
         wallet = self.wallet
-        if getattr(wallet, "policy_version", False) is None and hasattr(
-            wallet, "with_committed_policy"
-        ):
-            wallet = wallet.with_committed_policy(await self.get_state("_accounts", "policy"))
+        if hasattr(wallet, "with_committed_policy") and wallet.policy_version != 2:
+            from xian_py.hybrid import committed_policy_version
+
+            if wallet.chain_id != chain_id:
+                raise ValueError("the active backup belongs to a different chain")
+            policy = await self.get_state("_accounts", "policy")
+            version = committed_policy_version(policy)
+            record = None
+            if version == 2:
+                record = await self.get_state("_accounts", "records", wallet.public_key)
+            wallet = self.wallet.with_committed_policy(policy, record)
+            self.wallet = wallet
         tx = tr.create_tx(
             {
                 "chain_id": chain_id,

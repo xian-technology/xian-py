@@ -135,6 +135,15 @@ a draft with the same address and next committed epoch. Sign with the previous
 active or recovery credential, respectively. The wallet refuses legacy message
 signing, including permit signatures.
 
+When a network moves a migrating account to strict policy, verify the current
+registry record against the encrypted backup before selecting v2. The online
+client performs that check on its configured RPC and remembers the strict
+signer for the session. Offline signing uses
+`wallet.with_committed_policy(policy, record)` with independently authenticated
+inputs. The returned wallet can export its policy-bound credential with
+`export_active_backup(password)`. Reopen and verify the new encrypted backup
+before retiring its previous copy. A strict signer refuses to downgrade.
+
 A new native active backup carries policy version 2. Ordinary v2 spends submit
 the binary `XIAN\x01` tag, a 3,401-byte signature frame, and canonical V2 JSON
 payload. Migration-network spends and all account transitions use the

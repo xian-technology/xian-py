@@ -53,6 +53,24 @@ def parse_policy_version(value):
     return int(value)
 
 
+def committed_policy_version(policy) -> int:
+    if type(policy) is not dict or type(policy.get("version")) is not int:
+        raise ValueError("missing account policy")
+    version = parse_policy_version(policy["version"])
+    expected = {"version", "transition_chi"}
+    if version == 1:
+        expected.add("enrollment_open")
+        if type(policy.get("enrollment_open")) is not bool:
+            raise ValueError("malformed account policy")
+    if (
+        set(policy) != expected
+        or type(policy["transition_chi"]) is not int
+        or not 0 < policy["transition_chi"] < 2**64
+    ):
+        raise ValueError("malformed account policy")
+    return version
+
+
 def backup_fields(value, fields):
     if type(value) is dict and "policy_version" in value:
         if type(value["policy_version"]) is not int:
@@ -219,22 +237,25 @@ class HybridWallet:
             pq_secret=bytes.fromhex(secret["ml_dsa_65"]),
         ).hex()
 
-    def with_committed_policy(self, policy):
-        if type(policy) is not dict or type(policy.get("version")) is not int:
-            raise ValueError("missing account policy")
-        version = parse_policy_version(policy["version"])
-        expected = {"version", "transition_chi"}
-        if version == 1:
-            expected.add("enrollment_open")
-            if type(policy.get("enrollment_open")) is not bool:
-                raise ValueError("malformed account policy")
-        if (
-            set(policy) != expected
-            or type(policy["transition_chi"]) is not int
-            or not 0 < policy["transition_chi"] < 2**64
-        ):
-            raise ValueError("malformed account policy")
-        return HybridWallet(self._backup, policy_version=version)
+    def with_committed_policy(self, policy, record=None):
+        """Bind this signer to verified state. Upgrade only with an unchanged account record."""
+        version = committed_policy_version(policy)
+        if self.policy_version == 2 and version != 2:
+            raise ValueError("cannot downgrade a strict account policy")
+        if record is not None:
+            if AccountRecord.from_dict(record).to_dict() != self._backup["record"]:
+                raise ValueError("committed account record differs from the backup")
+        elif version == 2 and self.policy_version != 2:
+            raise ValueError("moving to strict policy requires the current account record")
+        if self.policy_version == version:
+            return self
+        return HybridWallet({**self._backup, "policy_version": version})
+
+    def export_active_backup(self, password: str) -> str:
+        """Encrypt the active credential with the currently selected policy bound into it."""
+        if self.policy_version is None:
+            raise ValueError("select the committed policy before exporting the active backup")
+        return encrypt_backup({**self._backup, "policy_version": self.policy_version}, password)
 
     def sign_msg(self, _message):
         raise ValueError("legacy message signing is unavailable for hybrid accounts")

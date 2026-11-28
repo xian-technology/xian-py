@@ -182,7 +182,8 @@ def test_strict_spend_wire_roundtrip_policy_and_receipt():
         HybridWallet({**old, "policy_version": 8})
 
 
-def test_online_unmarked_wallet_resolves_policy_and_posts_binary_body():
+@pytest.mark.parametrize("prior_policy", [None, 1])
+def test_online_wallet_upgrades_policy_and_posts_binary_body(prior_policy):
     import asyncio
     from base64 import b64decode
     from hashlib import sha256
@@ -192,7 +193,10 @@ def test_online_unmarked_wallet_resolves_policy_and_posts_binary_body():
     from xian_py.account_master import MasterAccountTransitionDraft
 
     backup = MasterAccountTransitionDraft.create("local-test").active
-    del backup["policy_version"]
+    if prior_policy is None:
+        del backup["policy_version"]
+    else:
+        backup["policy_version"] = prior_policy
     client = XianAsync("http://node", chain_id="local-test", wallet=HybridWallet(backup))
 
     async def rpc(method, url, **options):
@@ -209,10 +213,14 @@ def test_online_unmarked_wallet_resolves_policy_and_posts_binary_body():
         finally:
             await client.close()
 
-    query = AsyncMock(return_value={"version": 2, "transition_chi": 1000})
+    query = AsyncMock(side_effect=[{"version": 2, "transition_chi": 1000}, backup["record"]])
     with (
         patch.object(client, "get_state", query),
         patch("xian_py.transaction.request_json_async", side_effect=rpc),
     ):
         assert asyncio.run(send()).accepted
-    query.assert_awaited_once_with("_accounts", "policy")
+    assert [entry.args for entry in query.await_args_list] == [
+        ("_accounts", "policy"),
+        ("_accounts", "records", backup["sender"]),
+    ]
+    assert client.wallet.policy_version == 2
