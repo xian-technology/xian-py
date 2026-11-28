@@ -80,7 +80,7 @@ jobs:
 
       - name: Sync locked validation environment
         working-directory: xian-py
-        run: uv sync --frozen --group dev --extra compile
+        run: uv sync --frozen --group dev --extra hybrid --extra compile
 
       - name: Ruff lint
         working-directory: xian-py
@@ -92,7 +92,7 @@ jobs:
 
       - name: Run tests with coverage
         working-directory: xian-py
-        run: uv run --frozen --extra compile pytest --cov=xian_py --cov-report=term-missing --cov-report=xml
+        run: uv run --frozen --extra hybrid --extra compile pytest --cov=xian_py --cov-report=term-missing --cov-report=xml
 
       - name: Build publishable distributions without local sources
         working-directory: xian-py

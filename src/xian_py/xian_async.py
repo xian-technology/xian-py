@@ -772,6 +772,11 @@ class XianAsync:
             estimated_stamps, supplied_stamps = await self._automatic_chi(
                 contract, function, kwargs, reservation.nonce
             )
+        wallet = self.wallet
+        if getattr(wallet, "policy_version", False) is None and hasattr(
+            wallet, "with_committed_policy"
+        ):
+            wallet = wallet.with_committed_policy(await self.get_state("_accounts", "policy"))
         tx = tr.create_tx(
             {
                 "chain_id": chain_id,
@@ -782,7 +787,7 @@ class XianAsync:
                 "sender": self.wallet.public_key,
                 "chi_supplied": supplied_stamps,
             },
-            self.wallet,
+            wallet,
             vm_profile=self.config.vm_profile,
         )
         prepared_tx = tr.prepare_transaction(tx)
