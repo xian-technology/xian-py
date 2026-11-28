@@ -8,12 +8,13 @@ import copy
 import hashlib
 import json
 import secrets
+from functools import partial
 
 from nacl.signing import SigningKey
 from xian_accounts.hybrid import (
-    AUTH_DOMAIN,
     CREATE_SCHEME,
     ENROLL_SCHEME,
+    FRAME_TAG,
     SCHEME,
     TX_FORMAT,
     AccountRecord,
@@ -23,7 +24,6 @@ from xian_accounts.hybrid import (
     enrollment_transcript,
     exact_dict,
     hex_bytes,
-    sign,
     signing_transcript,
     verify,
 )
@@ -80,7 +80,7 @@ def backup_fields(value, fields):
     return exact_dict(value, fields)
 
 
-def validate_backup(value: dict) -> dict:
+def _open_backup(value: dict):
     backup_fields(value, {"version", "kind", "chain_id", "sender", "record", "role", "secret"})
     if (
         type(value["version"]) is not int
@@ -94,16 +94,18 @@ def validate_backup(value: dict) -> dict:
         raise ValueError("invalid account backup")
     hex_bytes(value["sender"], 32)
     record = AccountRecord.from_dict(value["record"])
-    secret = exact_dict(value["secret"], {"ed25519_seed", "ml_dsa_65"})
-    # A self-verified signature checks both private/public pairs, including ML-DSA.
-    _sign_secret(
-        getattr(record, value["role"]),
-        record.epoch,
-        b"XIAN-BACKUP-KEY-CHECK",
-        ed_seed=hex_bytes(secret["ed25519_seed"], 32),
-        pq_secret=hex_bytes(secret["ml_dsa_65"], 32 if value["version"] == 2 else 4032),
-    )
-    return copy.deepcopy(value)
+    secret = dict(exact_dict(value["secret"], {"ed25519_seed", "ml_dsa_65"}))
+    backup = {**value, "record": record.to_dict(), "secret": secret}
+    signer = _role_signer(backup, record)
+    # Expanded keys can carry inconsistent cached material. A self-checked proof
+    # exercises the private key at import, for both supported representations.
+    signer(b"XIAN-BACKUP-KEY-CHECK")
+    return backup, signer
+
+
+def validate_backup(value: dict) -> dict:
+    backup, _ = _open_backup(value)
+    return backup
 
 
 def encrypt_backup(value: dict, password: str) -> str:
@@ -148,38 +150,37 @@ def decrypt_backup(text: str, password: str) -> dict:
     return validate_backup(json.loads(AESGCM(key).decrypt(iv, ciphertext, _AAD)))
 
 
-def _sign_secret(keys, epoch, payload, *, ed_seed, pq_secret, role="transaction"):
-    if len(pq_secret) == 4032:
-        return sign(keys, epoch, payload, ed_seed=ed_seed, pq_secret=pq_secret, role=role)
-    from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
-
-    pq = MLDSA65PrivateKey.from_seed_bytes(pq_secret)
-    ed = SigningKey(ed_seed)
-    if bytes(ed.verify_key) != keys.ed25519 or pq.public_key().public_bytes_raw() != keys.ml_dsa_65:
+def _role_signer(backup, record):
+    """Bind one immutable role, epoch and key pair for this opened credential."""
+    keys = getattr(record, backup["role"])
+    secret = backup["secret"]
+    ed = SigningKey(hex_bytes(secret["ed25519_seed"], 32))
+    if bytes(ed.verify_key) != keys.ed25519:
         raise ValueError("private key mismatch")
-    message = signing_transcript(keys, epoch, payload, role=role)
-    signature = (
-        AUTH_DOMAIN
-        + b"\x01\x01"
-        + epoch.to_bytes(8, "big")
-        + ed.sign(message).signature
-        + pq.sign(message)
-    )
-    if not verify(keys, epoch, payload, signature, role=role):
-        raise ValueError("signature self-check failed")
-    return signature
+    if backup["version"] == 1:
+        pq_sign = partial(backend().sign, hex_bytes(secret["ml_dsa_65"], 4032))
+    else:
+        from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
+
+        pq = MLDSA65PrivateKey.from_seed_bytes(hex_bytes(secret["ml_dsa_65"], 32))
+        if pq.public_key().public_bytes_raw() != keys.ml_dsa_65:
+            raise ValueError("private key mismatch")
+        pq_sign = pq.sign
+    header = FRAME_TAG + record.epoch.to_bytes(8, "big")
+
+    def sign_payload(payload, role="transaction"):
+        message = signing_transcript(keys, record.epoch, payload, role=role)
+        proof = header + ed.sign(message).signature + pq_sign(message)
+        if not verify(keys, record.epoch, payload, proof, role=role):
+            raise ValueError("signature self-check failed")
+        return proof
+
+    return sign_payload
 
 
 def _proof(backup, payload, role):
-    record = AccountRecord.from_dict(backup["record"])
-    return _sign_secret(
-        getattr(record, backup["role"]),
-        record.epoch,
-        canonical_json(payload).encode(),
-        ed_seed=hex_bytes(backup["secret"]["ed25519_seed"], 32),
-        pq_secret=hex_bytes(backup["secret"]["ml_dsa_65"], 32 if backup["version"] == 2 else 4032),
-        role=role,
-    ).hex()
+    signer = _role_signer(backup, AccountRecord.from_dict(backup["record"]))
+    return signer(canonical_json(payload).encode(), role).hex()
 
 
 def _approval_payload(proposal_id):
@@ -203,7 +204,7 @@ class HybridWallet:
     """Spending wallet retaining the exact legacy identity; never falls back to Ed25519."""
 
     def __init__(self, backup: dict, *, policy_version=None):
-        self._backup = validate_backup(backup)
+        self._backup, self._sign_payload = _open_backup(backup)
         stored = self._backup.get("policy_version")
         self.policy_version = (
             stored if policy_version is None else parse_policy_version(policy_version)
@@ -227,15 +228,7 @@ class HybridWallet:
 
     def sign_approval(self, proposal_id: str) -> str:
         """Approve exactly one wallet proposal digest in its own signature domain."""
-        record = AccountRecord.from_dict(self.public_record)
-        secret = self._backup["secret"]
-        return _sign_secret(
-            record.active,
-            record.epoch,
-            _approval_payload(proposal_id),
-            ed_seed=bytes.fromhex(secret["ed25519_seed"]),
-            pq_secret=bytes.fromhex(secret["ml_dsa_65"]),
-        ).hex()
+        return self._sign_payload(_approval_payload(proposal_id)).hex()
 
     def with_committed_policy(self, policy, record=None):
         """Bind this signer to verified state. Upgrade only with an unchanged account record."""
@@ -274,7 +267,7 @@ class HybridWallet:
                 "tx_format": "xian_account_v2" if self.policy_version == 2 else TX_FORMAT,
                 "auth": {
                     "scheme": SCHEME,
-                    "signature": _proof(self._backup, payload, "transaction"),
+                    "signature": self._sign_payload(canonical_json(payload).encode()).hex(),
                 },
             },
         }

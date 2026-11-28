@@ -224,3 +224,32 @@ def test_online_wallet_upgrades_policy_and_posts_binary_body(prior_policy):
         ("_accounts", "records", backup["sender"]),
     ]
     assert client.wallet.policy_version == 2
+
+
+def test_opened_wallet_reuses_its_verified_signing_keys(monkeypatch):
+    from nacl.exceptions import BadSignatureError
+
+    from xian_py.account_master import MasterAccountTransitionDraft
+
+    d = MasterAccountTransitionDraft.create("local-test")
+    w = HybridWallet(d.active)
+    original = AccountRecord.from_dict(w.public_record)
+
+    # Restored wallets must not repeat public-point admission on the hot path.
+    def no_reimport(*args):
+        raise ValueError("wallet reimported its keys while signing")
+
+    monkeypatch.setattr(AccountRecord, "from_dict", no_reimport)
+    d.active["record"]["epoch"] += 1
+    d.active["secret"]["ed25519_seed"] = "ff" * 32
+    p = {**payload(d), "contract": "currency", "function": "transfer", "kwargs": {"amount": 1}}
+    for nonce in (0, 1):
+        tx = create_tx({**p, "nonce": nonce}, w)
+        assert verify(
+            original.active,
+            original.epoch,
+            canonical_json(tx["payload"]).encode(),
+            bytes.fromhex(tx["metadata"]["auth"]["signature"]),
+        )
+    with pytest.raises((ValueError, BadSignatureError)):
+        w.sign_transaction({**p, "chain_id": "different"})
