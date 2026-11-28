@@ -4184,3 +4184,30 @@ def test_xian_async_send_tx_rejects_unknown_broadcast_mode() -> None:
         _send_checktx(client, broadcast, mode="sync")
 
     broadcast.assert_not_awaited()
+
+
+def test_registry_queries_distinguish_absence_from_malformed_responses():
+    async def query(response):
+        client = XianAsync("http://node", chain_id="local-test")
+        try:
+            with patch.object(
+                tr, "request_json_async", AsyncMock(return_value={"result": {"response": response}})
+            ):
+                return await client.get_state("_accounts", "policy")
+        finally:
+            await client.close()
+
+    assert asyncio.run(query({"value": "AA=="})) is None
+    policy = {"version": 2, "transition_chi": 1000}
+    assert asyncio.run(query({"value": _b64(json.dumps(policy)), "info": "dict"})) == policy
+    for response in (
+        {},
+        {"value": None},
+        {"value": ""},
+        {"value": "invalid!"},
+        {"value": _b64("null")},
+        {"value": _b64("{}"), "info": "dict"},
+        {"value": "AA==", "code": 1},
+    ):
+        with pytest.raises(AbciError):
+            asyncio.run(query(response))

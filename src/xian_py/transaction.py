@@ -203,8 +203,11 @@ async def abci_query_async(
             details=data["error"],
         )
 
-    response = data.get("result", {}).get("response", {})
-    if response.get("code", 0) != 0:
+    result = data.get("result")
+    response = result.get("response") if isinstance(result, dict) else None
+    if not isinstance(response, dict):
+        raise AbciError("Malformed ABCI query response", details={"path": path})
+    if type(response.get("code", 0)) is not int or response.get("code", 0) != 0:
         raise AbciError(
             response.get("log") or "ABCI query failed",
             details={"path": path, "response": response},

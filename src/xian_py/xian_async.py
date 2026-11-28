@@ -3,6 +3,7 @@ import asyncio
 import inspect
 import json
 import re
+from base64 import b64decode
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -10,7 +11,7 @@ from typing import Any, Literal, Optional
 
 import aiohttp
 from xian_runtime_types.decimal import ContractingDecimal, canonical_fixed
-from xian_runtime_types.encoding import decode, decode_wire_numbers
+from xian_runtime_types.encoding import decode, decode_wire_numbers, loads_wire_json
 
 import xian_py.transaction as tr
 from xian_py._async_helpers import (
@@ -510,6 +511,29 @@ class XianAsync:
                 return message
         return None
 
+    @staticmethod
+    def _registry_value(path: str, response: dict) -> dict | None:
+        from xian_accounts.hybrid import AccountRecord
+
+        from xian_py.hybrid import committed_policy_version
+
+        value = response.get("value")
+        if value == "AA==":
+            return None
+        try:
+            if not isinstance(value, str) or not value:
+                raise ValueError("missing registry value")
+            record = decode_wire_numbers(
+                loads_wire_json(b64decode(value, validate=True).decode("utf-8"))
+            )
+            if path == "/get/_accounts.policy":
+                committed_policy_version(record)
+            else:
+                AccountRecord.from_dict(record)
+            return record
+        except (TypeError, ValueError) as exc:
+            raise AbciError("Malformed account registry response", details={"path": path}) from exc
+
     async def _abci_query_value(self, path: str) -> Any:
         data = await self._retry_read(
             lambda: tr.abci_query_async(
@@ -519,6 +543,8 @@ class XianAsync:
             )
         )
         response = data["result"]["response"]
+        if path == "/get/_accounts.policy" or path.startswith("/get/_accounts.records:"):
+            return self._registry_value(path, response)
         byte_string = response["value"]
         type_of_data = response.get("info")
 
