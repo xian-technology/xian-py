@@ -8,13 +8,14 @@ synchronous client surface.
 import hashlib
 import json
 from asyncio import get_running_loop, sleep
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
 import aiohttp
+from xian_accounts.hybrid import AUTH_BYTES, COMPACT_TAG, SCHEME, compact_transaction, hex_bytes
 from xian_runtime_types.encoding import decode, encode_wire, loads_wire_json
 from xian_runtime_types.numeric_wire import SAFE_INTEGER
 
@@ -30,6 +31,25 @@ from xian_py.exception import (
 )
 from xian_py.formatting import check_format_of_payload, format_dictionary
 from xian_py.wallet import Wallet
+
+
+def _compact_parts(document):
+    if (
+        set(document) != {"payload", "metadata"}
+        or type(document["payload"]) is not dict
+        or not check_format_of_payload(document["payload"])
+    ):
+        raise ValueError("invalid compact spend")
+    metadata = document["metadata"]
+    auth = metadata.get("auth")
+    if (
+        set(metadata) != {"tx_format", "auth"}
+        or type(auth) is not dict
+        or set(auth) != {"scheme", "signature"}
+        or auth["scheme"] != SCHEME
+    ):
+        raise ValueError("invalid compact spend authorization")
+    return canonical_json(document["payload"]).encode(), hex_bytes(auth["signature"], AUTH_BYTES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +68,17 @@ class PreparedTransaction:
             raise ValueError("Transaction bytes must contain valid UTF-8 JSON") from exc
         if not isinstance(decoded, dict):
             raise ValueError("Transaction JSON must contain an object")
-        submitted_bytes = json_bytes.hex().encode("ascii")
+        metadata = decoded.get("metadata")
+        if (
+            isinstance(metadata, dict)
+            and "tx_format" in metadata
+            and metadata["tx_format"] not in ("xian_account_v1", "xian_account_v2")
+        ):
+            raise ValueError("unknown account transaction format")
+        if isinstance(metadata, dict) and metadata.get("tx_format") == "xian_account_v2":
+            submitted_bytes = compact_transaction(*_compact_parts(decoded))
+        else:
+            submitted_bytes = json_bytes.hex().encode("ascii")
         object.__setattr__(self, "json_bytes", json_bytes)
         object.__setattr__(self, "submitted_bytes", submitted_bytes)
         object.__setattr__(
@@ -60,6 +90,8 @@ class PreparedTransaction:
     @property
     def rpc_hex(self) -> str:
         """Return the RPC value whose ASCII bytes CometBFT stores and hashes."""
+        if self.submitted_bytes.startswith(COMPACT_TAG):
+            return self.submitted_bytes.hex()
         return self.submitted_bytes.decode("ascii")
 
 
@@ -89,8 +121,29 @@ def _load_contract_json(text: str, vm_profile: str):
 
 
 def decode_dict(encoded_dict: str, *, vm_profile: str = DEFAULT_VM_PROFILE) -> dict:
-    decoded_data = decode_str(encoded_dict)
-    decoded_tx = bytes.fromhex(decoded_data).decode("utf-8")
+    raw = b64decode(encoded_dict, validate=True)
+    if raw.startswith(COMPACT_TAG):
+        if vm_profile != "xian_vm_v2":
+            raise ValueError("compact transactions require the v2 transaction wire")
+        offset = len(COMPACT_TAG) + AUTH_BYTES
+        signature = raw[len(COMPACT_TAG) : offset]
+        payload_bytes = raw[offset:]
+        compact_transaction(payload_bytes, signature)
+        payload = loads_wire_json(payload_bytes.decode("utf-8"))
+        if (
+            type(payload) is not dict
+            or not check_format_of_payload(payload)
+            or canonical_json(payload).encode() != payload_bytes
+        ):
+            raise ValueError("invalid compact transaction payload")
+        return {
+            "payload": payload,
+            "metadata": {
+                "tx_format": "xian_account_v2",
+                "auth": {"scheme": SCHEME, "signature": signature.hex()},
+            },
+        }
+    decoded_tx = bytes.fromhex(raw.decode("ascii")).decode("utf-8")
     return _load_contract_json(decoded_tx, vm_profile)
 
 
@@ -150,8 +203,11 @@ async def abci_query_async(
             details=data["error"],
         )
 
-    response = data.get("result", {}).get("response", {})
-    if response.get("code", 0) != 0:
+    result = data.get("result")
+    response = result.get("response") if isinstance(result, dict) else None
+    if not isinstance(response, dict):
+        raise AbciError("Malformed ABCI query response", details={"path": path})
+    if type(response.get("code", 0)) is not int or response.get("code", 0) != 0:
         raise AbciError(
             response.get("log") or "ABCI query failed",
             details={"path": path, "response": response},
@@ -316,6 +372,19 @@ async def get_block_results_async(
     )
 
 
+def validated_signing_payload(payload: dict, sender: str, vm_profile: str) -> dict:
+    payload = normalize_transaction_payload(payload, vm_profile=vm_profile)
+    if not check_format_of_payload(payload):
+        raise TransactionError("Invalid payload provided")
+    if payload["sender"] != sender:
+        raise TransactionError("signer address does not match payload sender")
+    if vm_profile == "xian_vm_v2":
+        for field in ("nonce", "chi_supplied"):
+            if payload[field] > SAFE_INTEGER:
+                raise TransactionError(f"{field} exceeds the maximum safe JSON integer")
+    return payload
+
+
 def create_tx(payload: dict, wallet: Wallet, *, vm_profile: str = DEFAULT_VM_PROFILE) -> dict:
     """
     Create offline transaction that can be broadcast
@@ -330,15 +399,9 @@ def create_tx(payload: dict, wallet: Wallet, *, vm_profile: str = DEFAULT_VM_PRO
     :param wallet: Wallet object with public and private key
     :return: Encoded transaction data
     """
-    payload = normalize_transaction_payload(payload, vm_profile=vm_profile)
-    if not check_format_of_payload(payload):
-        raise TransactionError("Invalid payload provided")
-    if payload["sender"] != wallet.public_key:
-        raise TransactionError("signer address does not match payload sender")
-    if vm_profile == "xian_vm_v2":
-        for field in ("nonce", "chi_supplied"):
-            if payload[field] > SAFE_INTEGER:
-                raise TransactionError(f"{field} exceeds the maximum safe JSON integer")
+    if hasattr(wallet, "sign_transaction"):
+        return wallet.sign_transaction(payload, vm_profile=vm_profile)
+    payload = validated_signing_payload(payload, wallet.public_key, vm_profile)
     canonical_payload = canonical_json(payload)
 
     tx = {
@@ -364,6 +427,20 @@ async def _post_transaction(
     HTTP 500 and a JSON-RPC error body: that body is the node's answer.
     """
     prepared_tx = prepare_transaction(tx)
+    if prepared_tx.submitted_bytes.startswith(COMPACT_TAG):
+        return await request_json_async(
+            "POST",
+            f"{node_url.rstrip('/')}/",
+            session=session,
+            request_kwargs={
+                "json": {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": endpoint,
+                    "params": {"tx": b64encode(prepared_tx.submitted_bytes).decode("ascii")},
+                }
+            },
+        )
     try:
         return await request_json_async(
             "POST",

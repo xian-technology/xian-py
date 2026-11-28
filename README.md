@@ -102,10 +102,57 @@ Optional extras:
 
 ```bash
 uv add "xian-tech-py[app]"   # FastAPI examples
+uv add "xian-tech-py[hybrid]"  # Ed25519 and ML-DSA-65 account custody
 uv add "xian-tech-py[compile]" # Offline source-to-artifact utilities
 uv add "xian-tech-py[eth]"   # Ethereum-style key helpers
 uv add "xian-tech-py[hd]"    # Mnemonic account derivation
 ```
+
+## Hybrid account custody
+
+Install the `hybrid` extra. For a fresh account, generate a
+`MasterAccountTransitionDraft.create(chain_id)` from `xian_py.account_master`.
+The draft exposes the 64-character lowercase hex address at
+`draft.active["sender"]`. Fund this address for the transition fee. Save
+`draft.export_master_backup(password)` offline and reopen the saved bytes with
+`draft.verify_master_backup(contents, password)` before signing. A master backup
+contains both spending and recovery authority. Exporting without a password
+produces a plaintext secret.
+
+Read the committed `_accounts.policy` for the transition fee and the address's
+next nonce. Call `draft.sign(payload)` with contract `_accounts`, function
+`create`, and kwargs `{"record": draft.active["record"]}`. Broadcast the returned
+transaction and check that the committed record matches before spending. Pass
+`HybridWallet(draft.active)` from `xian_py.hybrid` into the normal sync or async
+client. A service can load only an encrypted active-role backup with
+`xian_py.signers.load_signing_wallet`, binding its chain and expected address.
+
+For a migration-enabled version-1 registry, construct
+`MasterAccountTransitionDraft(chain_id, existing_sender, 0)` and sign `enroll`
+with the existing seed. A version-2 registry accepts native creation and
+requires hybrid authorization for every spend. To rotate or recover, construct
+a draft with the same address and next committed epoch. Sign with the previous
+active or recovery credential, respectively. The wallet refuses legacy message
+signing, including permit signatures.
+
+When a network moves a migrating account to strict policy, verify the current
+registry record against the encrypted backup before selecting v2. The online
+client performs that check on its configured RPC and remembers the strict
+signer for the session. Offline signing uses
+`wallet.with_committed_policy(policy, record)` with independently authenticated
+inputs. The returned wallet can export its policy-bound credential with
+`export_active_backup(password)`. Reopen and verify the new encrypted backup
+before retiring its previous copy. A strict signer refuses to downgrade.
+
+A new native active backup carries policy version 2. Ordinary v2 spends submit
+the binary `XIAN\x01` tag, a 3,401-byte signature frame, and canonical V2 JSON
+payload. Migration-network spends and all account transitions use the
+ASCII-hex envelope. `prepare_transaction(signed).submitted_bytes` and
+`.tx_hash` report the exact CometBFT bytes and hash. Persist `.json_bytes`
+for exact replay. For offline use with an older unmarked active-role backup,
+supply the trusted `policy_version=1` or `2` to the signer or loader. The
+online client queries the committed policy for unmarked credentials. Admission
+refusals do not cause retries in another format.
 
 ## SDK Cookbook
 
