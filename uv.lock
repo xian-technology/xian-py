@@ -1056,12 +1056,12 @@ provides-extras = ["hybrid"]
 
 [[package]]
 name = "xian-tech-compiler-core"
-version = "0.2.2"
+version = "0.3.0"
 source = { directory = "../xian-contracting/packages/xian-compiler-core" }
 
 [[package]]
 name = "xian-tech-py"
-version = "0.6.0"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },

@@ -191,12 +191,29 @@ async def abci_query_async(
 ) -> dict[str, Any]:
     # Percent-encode delimiters such as + & # % ; so the node receives this exact path.
     quoted_path = quote(f'"{path}"', safe='/:=,"')
-    data = await request_json_async(
-        "POST",
-        f"{node_url}/abci_query?path={quoted_path}",
-        session=session,
-        raise_for_status=True,
-    )
+    if len(quoted_path) > 4096:
+        # Simulations can carry a whole signed transaction. Keep it out of HTTP request lines.
+        data = await request_json_async(
+            "POST",
+            f"{node_url.rstrip('/')}/",
+            session=session,
+            raise_for_status=True,
+            request_kwargs={
+                "json": {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "abci_query",
+                    "params": {"path": path},
+                }
+            },
+        )
+    else:
+        data = await request_json_async(
+            "POST",
+            f"{node_url}/abci_query?path={quoted_path}",
+            session=session,
+            raise_for_status=True,
+        )
     if "error" in data:
         raise RpcError(
             data["error"].get("data") or data["error"].get("message") or "RPC error",

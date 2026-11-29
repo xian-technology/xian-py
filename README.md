@@ -471,21 +471,6 @@ with Xian("http://127.0.0.1:26657", config=config) as client:
     print(client.get_chain_id())
 ```
 
-Talk to a shielded relayer:
-
-```python
-from xian_py import ShieldedRelayerClient
-
-with ShieldedRelayerClient("http://127.0.0.1:38480") as relayer:
-    info = relayer.get_info()
-    quote = relayer.get_quote(
-        kind="shielded_command",
-        contract="shielded_note_token",
-        target_contract="currency",
-    )
-    print(info.available, quote.relayer_fee, quote.expires_at)
-```
-
 ## Principles
 
 - **One mental model, two clients.** Sync and async clients stay aligned, so
@@ -512,7 +497,6 @@ with ShieldedRelayerClient("http://127.0.0.1:38480") as relayer:
     submitting transactions.
   - `projectors.py` — reusable polling, ordering, and checkpoint primitives.
   - `models.py` — typed transaction, event, block, and status models.
-  - `shielded_relayer.py` — client for the private-submission relayer.
   - `x402.py` — native-Xian x402 exact-payment helpers.
 - `examples/` — service, worker, and reference-app examples built on the SDK
   (`credits_ledger/`, `registry_approval/`, `workflow_backend/`,

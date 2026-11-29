@@ -46,6 +46,8 @@ supply `chi_to_supply(estimated)` (or let the send helpers estimate). On contrac
 leftover `chi_margin=` keyword is now passed to the contract as a call
 argument, so remove it.
 
+The generic shielded relayer service and its Python clients and models have been retired. Historical indexed output and receipt queries remain available. Native XIAN private payments use the wallet’s MatRiCT+ prover and ordinary signed RPC submission.
+
 ## Additive Surface
 
 - `Wallet.from_mnemonic(mnemonic, account_index=0)` derives accounts with the

@@ -43,14 +43,6 @@ from xian_py.models import (
     NodeStatus,
     PerformanceStatus,
     ShieldedOutputTag,
-    ShieldedRelayerCatalogEntry,
-    ShieldedRelayerInfo,
-    ShieldedRelayerInfoPolicy,
-    ShieldedRelayerInfoResult,
-    ShieldedRelayerJob,
-    ShieldedRelayerJobResult,
-    ShieldedRelayerQuote,
-    ShieldedRelayerQuoteResult,
     StateEntry,
     TokenBalance,
     TokenBalancePage,
@@ -68,12 +60,6 @@ from xian_py.projectors import (
     merged_event_payload,
 )
 from xian_py.run_sync import run_sync
-from xian_py.shielded_relayer import (
-    ShieldedRelayerAsyncClient,
-    ShieldedRelayerAsyncPoolClient,
-    ShieldedRelayerClient,
-    ShieldedRelayerPoolClient,
-)
 from xian_py.wallet import Wallet
 from xian_py.x402 import (
     PAYMENT_IDENTIFIER,
@@ -139,18 +125,6 @@ __all__ = [
     "RpcError",
     "RetryPolicy",
     "RetryEvent",
-    "ShieldedRelayerAsyncClient",
-    "ShieldedRelayerAsyncPoolClient",
-    "ShieldedRelayerCatalogEntry",
-    "ShieldedRelayerClient",
-    "ShieldedRelayerInfo",
-    "ShieldedRelayerInfoPolicy",
-    "ShieldedRelayerInfoResult",
-    "ShieldedRelayerJob",
-    "ShieldedRelayerJobResult",
-    "ShieldedRelayerPoolClient",
-    "ShieldedRelayerQuote",
-    "ShieldedRelayerQuoteResult",
     "ShieldedOutputTag",
     "SimulationError",
     "SQLiteProjectionState",

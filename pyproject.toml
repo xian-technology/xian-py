@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xian-tech-py"
-version = "0.6.0"
+version = "0.7.0"
 description = "Python SDK for interacting with the Xian blockchain"
 readme = "README.md"
 license = "MIT"
@@ -21,7 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 hybrid = ["xian-tech-accounts[hybrid]>=0.2.0,<0.3", "cryptography>=48,<49"]
 compile = [
-    "xian-tech-compiler-core>=0.2.2,<0.3",
+    "xian-tech-compiler-core>=0.3.0,<0.4",
 ]
 hd = [
     "mnemonic>=0.21,<0.22",

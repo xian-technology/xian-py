@@ -698,3 +698,21 @@ def test_broadcast_reports_a_request_that_could_not_be_made(raised, expected) ->
     with pytest.raises(expected) as caught:
         asyncio.run(broadcast_tx_wait_async("http://node", prepared_tx, session=session))
     assert type(caught.value) is expected
+
+
+def test_large_abci_query_keeps_simulation_payload_in_jsonrpc_body():
+    from unittest.mock import AsyncMock, patch
+
+    from xian_py.transaction import abci_query_async
+
+    path = "/simulate_tx/" + "ab" * 131072
+    success = {"result": {"response": {"code": 0}}}
+    with patch("xian_py.transaction.request_json_async", AsyncMock(return_value=success)) as send:
+        assert asyncio.run(abci_query_async("http://node", path)) == success
+    assert send.await_args.args == ("POST", "http://node/")
+    assert send.await_args.kwargs["request_kwargs"]["json"] == {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "abci_query",
+        "params": {"path": path},
+    }
