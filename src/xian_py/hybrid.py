@@ -359,9 +359,8 @@ class AccountTransitionDraft:
             ).signature.hex()
         else:
             old = validate_backup(authority)
-            role = "recovery" if payload["function"] == "recover" else "active"
             if (
-                old["role"] != role
+                old["role"] != "recovery"
                 or old["sender"] != payload["sender"]
                 or old["chain_id"] != payload["chain_id"]
                 or old["record"]["epoch"] + 1 != self.active["record"]["epoch"]

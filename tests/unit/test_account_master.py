@@ -25,6 +25,7 @@ from xian_py.account_master import (
 from xian_py.hybrid import AccountTransitionDraft, HybridWallet, validate_backup
 from xian_py.transaction import canonical_json
 
+PASSWORD = "long enough password"
 SENDER = Wallet("23" * 32).public_key
 
 
@@ -40,12 +41,15 @@ def payload(draft, operation="enroll"):
     )
 
 
-def test_single_backup_gate_mutation_and_recovery():
+@pytest.mark.parametrize("operation", ["rotate", "recover"])
+def test_single_backup_gate_mutation_and_recovery(operation):
     old = MasterAccountTransitionDraft("local-test", SENDER, 0)
     with pytest.raises(ValueError, match="master"):
         old.sign(payload(old), "23" * 32)
-    file = old.export_master_backup()
-    old.verify_master_backup(file)
+    with pytest.raises(ValueError, match="password"):
+        old.export_master_backup("")
+    file = old.export_master_backup(PASSWORD)
+    old.verify_master_backup(file, PASSWORD)
     tx = old.sign(payload(old), "23" * 32)
     assert verify(
         AccountRecord.from_dict(old.active["record"]).active,
@@ -54,11 +58,13 @@ def test_single_backup_gate_mutation_and_recovery():
         bytes.fromhex(tx["metadata"]["auth"]["active_proof"]),
         role="new_active",
     )
-    master = import_account_master(file)
+    master = import_account_master(file, PASSWORD)
     next_draft = MasterAccountTransitionDraft("local-test", SENDER, 1)
-    next_draft.verify_master_backup(next_draft.export_master_backup())
+    next_draft.verify_master_backup(next_draft.export_master_backup(PASSWORD), PASSWORD)
+    with pytest.raises(ValueError, match="authority"):
+        next_draft.sign(payload(next_draft, operation), old.active)
     tx = next_draft.sign(
-        payload(next_draft, "recover"), account_backup_from_master(master, "recovery")
+        payload(next_draft, operation), account_backup_from_master(master, "recovery")
     )
     assert verify(
         AccountRecord.from_dict(master["record"]).recovery,
@@ -69,10 +75,17 @@ def test_single_backup_gate_mutation_and_recovery():
     )
     assert HybridWallet(next_draft.active).public_key == SENDER
     assert next_draft.active["record"] != old.active["record"]
+    plaintext = canonical_json(master)
     with pytest.raises(ValueError):
-        old.verify_master_backup(file.replace('"master_seed":"', '"master_seed":"0'))
+        import_account_master(plaintext, PASSWORD)
+    with pytest.raises(ValueError):
+        read_account_credential(plaintext, PASSWORD, "recovery")
+    with pytest.raises(ValueError):
+        read_account_credential(canonical_json(old.recovery), PASSWORD, "recovery")
+    with pytest.raises(ValueError, match="encrypted"):
+        old.verify_master_backup(plaintext, PASSWORD)
     assert not old.ready
-    old.verify_master_backup(file)
+    old.verify_master_backup(file, PASSWORD)
     old.active["sender"] = "ff" * 32
     assert not old.ready
 
@@ -155,9 +168,9 @@ def test_python_javascript_determinism_encryption_and_signature_interop(chain, e
 
 def test_create_account_uses_both_proofs_and_restorable_address():
     draft = MasterAccountTransitionDraft.create("local-test")
-    file = draft.export_master_backup()
-    draft.verify_master_backup(file)
-    master = import_account_master(file)
+    file = draft.export_master_backup(PASSWORD)
+    draft.verify_master_backup(file, PASSWORD)
+    master = import_account_master(file, PASSWORD)
     assert master["version"] == 2
     assert account_backup_from_master(master, "active") == draft.active
     tx = draft.sign({**payload(draft, "create"), "sender": draft.active["sender"]})

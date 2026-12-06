@@ -116,8 +116,8 @@ The draft exposes the 64-character lowercase hex address at
 `draft.active["sender"]`. Fund this address for the transition fee. Save
 `draft.export_master_backup(password)` offline and reopen the saved bytes with
 `draft.verify_master_backup(contents, password)` before signing. A master backup
-contains both spending and recovery authority. Exporting without a password
-produces a plaintext secret.
+contains both spending and recovery authority. Master files require encryption and a password of at least
+12 characters.
 
 Read the committed `_accounts.policy` for the transition fee and the address's
 next nonce. Call `draft.sign(payload)` with contract `_accounts`, function
@@ -131,8 +131,8 @@ For a migration-enabled version-1 registry, construct
 `MasterAccountTransitionDraft(chain_id, existing_sender, 0)` and sign `enroll`
 with the existing seed. A version-2 registry accepts native creation and
 requires hybrid authorization for every spend. To rotate or recover, construct
-a draft with the same address and next committed epoch. Sign with the previous
-active or recovery credential, respectively. The wallet refuses legacy message
+a draft with the same address and next committed epoch. Sign either operation with the
+current recovery credential. The wallet refuses legacy message
 signing, including permit signatures.
 
 When a network moves a migrating account to strict policy, verify the current

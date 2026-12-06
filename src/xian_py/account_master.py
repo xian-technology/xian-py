@@ -137,13 +137,15 @@ def account_backup_from_master(value, role):
     return backup
 
 
-def export_account_master(value, password=""):
-    """Without a password the file IS the secret. Store it offline."""
-    clear = canonical_json(validate_account_master(value))
-    if not password:
-        return clear
-    if len(password) < 12:
+def _require_master_password(password: str) -> None:
+    if not isinstance(password, str) or len(password) < 12:
         raise ValueError("use a backup password of at least 12 characters")
+
+
+def export_account_master(value, password: str):
+    """Encrypt the master for offline storage."""
+    _require_master_password(password)
+    clear = canonical_json(validate_account_master(value))
     salt, iv = secrets.token_bytes(16), secrets.token_bytes(12)
     key = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600_000, 32)
     return json.dumps(
@@ -167,15 +169,18 @@ def _read(text):
     return value
 
 
-def import_account_master(text, password=""):
-    value = _read(text)
-    if value.get("kind") == "xian-account-master":
-        return validate_account_master(value)
+def import_account_master(text, password: str):
+    return _decrypt_master(_read(text), password)
+
+
+def _decrypt_master(value, password):
+    _require_master_password(password)
+    if value.get("kind") != "xian-account-master-encrypted":
+        raise ValueError("expected an encrypted master backup")
     exact_dict(value, {"version", "kind", "iterations", "salt", "iv", "ciphertext"})
     if (
         type(value["version"]) is not int
         or value["version"] != 1
-        or value["kind"] != "xian-account-master-encrypted"
         or type(value["iterations"]) is not int
         or value["iterations"] != 600_000
         or type(value["ciphertext"]) is not str
@@ -191,9 +196,9 @@ def import_account_master(text, password=""):
 def read_account_credential(text, password, role):
     value = _read(text)
     backup = (
-        account_backup_from_master(import_account_master(text, password), role)
-        if value.get("kind") in ("xian-account-master", "xian-account-master-encrypted")
-        else decrypt_backup(text, password)
+        decrypt_backup(text, password)
+        if value.get("kind") == "xian-account-backup-encrypted"
+        else account_backup_from_master(_decrypt_master(value, password), role)
     )
     if backup["role"] != role:
         raise ValueError("wrong backup role")
@@ -214,10 +219,10 @@ class MasterAccountTransitionDraft(AccountTransitionDraft):
         self._verified = {}
         self._verified_master = None
 
-    def export_master_backup(self, password=""):
+    def export_master_backup(self, password: str):
         return export_account_master(self._master, password)
 
-    def verify_master_backup(self, text, password=""):
+    def verify_master_backup(self, text, password: str):
         self._verified_master = None
         master = import_account_master(text, password)
         if (
