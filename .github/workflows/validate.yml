@@ -71,6 +71,10 @@ jobs:
           enable-cache: true
           cache-dependency-glob: xian-py/uv.lock
 
+      - name: Audit locked Python dependencies
+        working-directory: xian-py
+        run: uvx --from uv==0.13.10 uv audit --frozen
+
       - name: Sync dependencies
         working-directory: xian-py
         run: uv sync --frozen --group dev --extra hybrid --extra compile --extra app

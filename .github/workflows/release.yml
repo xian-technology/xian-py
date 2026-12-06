@@ -78,6 +78,10 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: python ./scripts/release_context.py verify-component
 
+      - name: Audit locked Python dependencies
+        working-directory: xian-py
+        run: uvx --from uv==0.13.10 uv audit --frozen
+
       - name: Sync locked validation environment
         working-directory: xian-py
         run: uv sync --frozen --group dev --extra hybrid --extra compile

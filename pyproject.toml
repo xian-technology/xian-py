@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-hybrid = ["xian-tech-accounts[hybrid]>=0.2.0,<0.3", "cryptography>=48,<49"]
+hybrid = ["xian-tech-accounts[hybrid]>=0.2.0,<0.3", "cryptography>=50,<51"]
 compile = [
     "xian-tech-compiler-core>=0.3.0,<0.4",
 ]
