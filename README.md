@@ -526,10 +526,11 @@ with Xian("http://127.0.0.1:26657", config=config) as client:
 - build SQLite-backed read models with the shared projector primitives, using
   CometBFT websocket wakeups and BDS cursor reconciliation
 
-Event watching uses the CometBFT websocket directly and expects a BDS-enabled
-node for cursorable indexed catch-up and canonical event IDs. Use
-`watch_live_events()` or `.watch_live()` when you explicitly want
-websocket-only, non-resumable delivery.
+Indexed event watching uses BDS event IDs as its cursor. WebSocket messages
+wake the indexed read immediately, and `WatcherConfig.poll_interval_seconds`
+sets how often it checks BDS while the socket is quiet. Save the last processed
+event ID and pass it as `after_id` to resume. Use `watch_live_events()` or
+`.watch_live()` for live WebSocket delivery without a resumable cursor.
 
 The Python SDK defaults to `xian_vm_v2` for clients, signing, simulation and
 receipt decoding. Use Python integers and `Decimal("0.000000000000000000000000000001")`

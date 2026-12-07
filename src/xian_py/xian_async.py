@@ -4,7 +4,7 @@ import inspect
 import json
 import re
 from base64 import b64decode
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Literal, Optional
@@ -1678,99 +1678,16 @@ class XianAsync:
                 return buffered
             buffered.append(payload)
 
-    @staticmethod
-    def _match_indexed_event(
-        candidates: list[IndexedEvent],
-        live_event: LiveEvent,
-    ) -> IndexedEvent | None:
-        for item in candidates:
-            if live_event.event_index is not None and item.event_index == live_event.event_index:
-                return item
-        for item in candidates:
-            if (
-                item.contract == live_event.contract
-                and item.event == live_event.event
-                and item.signer == live_event.signer
-                and item.caller == live_event.caller
-                and item.data == live_event.data
-            ):
-                return item
-        return None
-
-    async def _resolve_live_indexed_events(
-        self,
-        live_events: list[LiveEvent],
-        *,
-        poll_interval_seconds: float,
-    ) -> list[IndexedEvent]:
-        if not live_events:
-            return []
-
-        tx_hash = live_events[0].tx_hash
-        if not tx_hash:
-            raise XianException(
-                "CometBFT websocket event missing tx_hash",
-                details={"events": [event.raw for event in live_events]},
-            )
-
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + max(
-            self.config.transport.read_timeout_seconds,
-            1.0,
-        )
-
-        while True:
-            indexed_events: list[IndexedEvent] = []
-            try:
-                indexed_events = await self.get_events_for_tx(tx_hash)
-            except XianException:
-                indexed_events = []
-
-            resolved_events: list[IndexedEvent] = []
-            missing = False
-            for live_event in live_events:
-                resolved = self._match_indexed_event(indexed_events, live_event)
-                if resolved is None or resolved.id is None:
-                    missing = True
-                    break
-                resolved_events.append(resolved)
-            if not missing:
-                return resolved_events
-
-            remaining_seconds = deadline - loop.time()
-            if remaining_seconds <= 0:
-                raise XianException(
-                    "CometBFT websocket events were not indexed before timeout",
-                    details={"tx_hash": tx_hash},
-                )
-            await asyncio.sleep(
-                min(
-                    poll_interval_seconds,
-                    remaining_seconds,
-                    1.0,
-                )
-            )
-
-    async def _watch_events_polling(
+    async def _watch_indexed_events(
         self,
         contract: str,
         event: str,
         *,
-        after_id: int | None = None,
-        limit: int | None = None,
-        poll_interval_seconds: float | None = None,
-    ):
-        if limit is None:
-            limit = self.config.watcher.batch_limit
-        if poll_interval_seconds is None:
-            poll_interval_seconds = self.config.watcher.poll_interval_seconds
-        if limit <= 0:
-            raise ValueError("limit must be > 0")
-        if poll_interval_seconds <= 0:
-            raise ValueError("poll_interval_seconds must be > 0")
-
-        cursor = after_id if after_id is not None else 0
-
+        after_id: int,
+        limit: int,
+        wait: Callable[[], Awaitable[None]],
+    ) -> AsyncIterator[IndexedEvent]:
+        cursor = after_id
         while True:
             events = await self.list_events(
                 contract,
@@ -1779,12 +1696,14 @@ class XianAsync:
                 after_id=cursor,
             )
             if not events:
-                await asyncio.sleep(poll_interval_seconds)
+                await wait()
                 continue
 
             for item in events:
                 if item.id is None:
                     raise XianException("Event watcher requires event IDs in indexed payloads")
+                if item.id <= cursor:
+                    raise XianException("Event watcher requires increasing indexed event IDs")
                 cursor = item.id
                 yield item
 
@@ -1825,7 +1744,7 @@ class XianAsync:
         after_id: int | None = None,
         limit: int | None = None,
         poll_interval_seconds: float | None = None,
-    ):
+    ) -> AsyncIterator[IndexedEvent]:
         watcher = self.config.watcher
         if limit is None:
             limit = watcher.batch_limit
@@ -1836,20 +1755,23 @@ class XianAsync:
         if poll_interval_seconds <= 0:
             raise ValueError("poll_interval_seconds must be > 0")
 
+        async def wait_for_poll() -> None:
+            await asyncio.sleep(poll_interval_seconds)
+
+        cursor = after_id if after_id is not None else 0
         mode = watcher.mode
         if mode == "poll":
-            async for item in self._watch_events_polling(
+            async for item in self._watch_indexed_events(
                 contract,
                 event,
-                after_id=after_id,
+                after_id=cursor,
                 limit=limit,
-                poll_interval_seconds=poll_interval_seconds,
+                wait=wait_for_poll,
             ):
                 yield item
             return
 
         ws_url = self._resolve_cometbft_ws_url()
-        cursor = after_id if after_id is not None else 0
         websocket_started = False
 
         while True:
@@ -1866,54 +1788,33 @@ class XianAsync:
                     )
                     websocket_started = True
 
-                    while True:
-                        pending = await self.list_events(
-                            contract,
-                            event,
-                            limit=limit,
-                            after_id=cursor,
-                        )
-                        if not pending:
-                            break
-                        for item in pending:
-                            if item.id is None:
-                                raise XianException(
-                                    "Event watcher requires event IDs in indexed payloads"
-                                )
-                            cursor = item.id
-                            yield item
+                    async def wait_for_socket() -> None:
+                        if buffered:
+                            buffered.clear()
+                            return
+                        try:
+                            async with asyncio.timeout(poll_interval_seconds):
+                                await self._receive_ws_json(ws)
+                        except TimeoutError:
+                            pass
 
-                    while True:
-                        payload = buffered.pop(0) if buffered else await self._receive_ws_json(ws)
-
-                        live_events = _extract_matching_live_events(
-                            payload,
-                            vm_profile=self.config.vm_profile,
-                            contract=contract,
-                            event=event,
-                        )
-                        if not live_events:
-                            continue
-
-                        resolved_events = await self._resolve_live_indexed_events(
-                            live_events,
-                            poll_interval_seconds=poll_interval_seconds,
-                        )
-                        for resolved in resolved_events:
-                            if resolved.id is None or resolved.id <= cursor:
-                                continue
-                            cursor = resolved.id
-                            yield resolved
+                    # Socket messages wake the same ordered index read used by polling.
+                    # A reconnect can happen before the index has replayed a missed block.
+                    async for item in self._watch_indexed_events(
+                        contract, event, after_id=cursor, limit=limit, wait=wait_for_socket
+                    ):
+                        cursor = item.id
+                        yield item
             except asyncio.CancelledError:
                 raise
             except Exception:
                 if not websocket_started and mode == "auto":
-                    async for item in self._watch_events_polling(
+                    async for item in self._watch_indexed_events(
                         contract,
                         event,
                         after_id=cursor,
                         limit=limit,
-                        poll_interval_seconds=poll_interval_seconds,
+                        wait=wait_for_poll,
                     ):
                         yield item
                     return
@@ -1925,7 +1826,7 @@ class XianAsync:
         event: str,
         *,
         poll_interval_seconds: float | None = None,
-    ):
+    ) -> AsyncIterator[LiveEvent]:
         watcher = self.config.watcher
         if poll_interval_seconds is None:
             poll_interval_seconds = watcher.poll_interval_seconds

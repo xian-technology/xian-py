@@ -2706,57 +2706,9 @@ def test_xian_async_watch_events_uses_cometbft_websocket_for_live_tail() -> None
         finally:
             await client.close()
 
-    with (
-        patch.object(
-            client,
-            "list_events",
-            AsyncMock(
-                side_effect=[
-                    [
-                        IndexedEvent(
-                            id=11,
-                            tx_hash="TX-11",
-                            block_height=12,
-                            tx_index=0,
-                            event_index=0,
-                            contract="currency",
-                            event="Transfer",
-                            signer="alice",
-                            caller="alice",
-                            data_indexed={"to": "bob"},
-                            data={"amount": "5", "to": "bob"},
-                            created="2026-03-23T12:00:12Z",
-                            raw={},
-                        )
-                    ],
-                    [],
-                ]
-            ),
-        ),
-        patch.object(
-            client,
-            "get_events_for_tx",
-            AsyncMock(
-                return_value=[
-                    IndexedEvent(
-                        id=12,
-                        tx_hash="TX-12",
-                        block_height=12,
-                        tx_index=1,
-                        event_index=0,
-                        contract="currency",
-                        event="Transfer",
-                        signer="alice",
-                        caller="alice",
-                        data_indexed={"to": "carol"},
-                        data={"amount": "7", "to": "carol"},
-                        created="2026-03-23T12:00:12Z",
-                        raw={},
-                    )
-                ]
-            ),
-        ),
-    ):
+    first = IndexedEvent.from_dict({"id": 11, "tx_hash": "TX-11"})
+    second = IndexedEvent.from_dict({"id": 12, "tx_hash": "TX-12"})
+    with patch.object(client, "list_events", AsyncMock(side_effect=[[first], [], [second]])):
         events = asyncio.run(run_watch())
 
     assert [event.id for event in events] == [11, 12]
@@ -2767,6 +2719,55 @@ def test_xian_async_watch_events_uses_cometbft_websocket_for_live_tail() -> None
         "id": "xian-py-watch-events",
         "params": {"query": "tm.event='Tx' AND Transfer.contract='currency'"},
     }
+
+
+@pytest.mark.parametrize("live_hint", [False, True])
+def test_indexed_watcher_replays_after_bds_catches_up(live_hint: bool) -> None:
+    class OpenWebSocket(_FakeWebSocket):
+        async def receive(self):
+            if not self.payloads:
+                await asyncio.Event().wait()
+            return await super().receive()
+
+    payloads = [{"jsonrpc": "2.0", "id": "xian-py-watch-events", "result": {}}]
+    if live_hint:
+        payloads.append(
+            _ws_tx_payload(
+                {"hash": "TX-12", "events": [{"contract": "currency", "event": "Transfer"}]},
+                index=1,
+                tx_hash="TX-12",
+            )
+        )
+    later_event = IndexedEvent.from_dict({"id": 12, "tx_hash": "TX-12", "event_index": 0})
+    earlier_event = IndexedEvent.from_dict({"id": 11, "tx_hash": "TX-11", "event_index": 0})
+    session = _FakeWebSocketSession(websocket=OpenWebSocket(payloads))
+    client = XianAsync(
+        "http://node",
+        config=XianClientConfig(
+            watcher=WatcherConfig(mode="websocket", poll_interval_seconds=0.01)
+        ),
+        session=session,
+    )
+
+    async def replay():
+        iterator = client.watch_events("currency", "Transfer", after_id=10)
+        try:
+            async with asyncio.timeout(1):
+                assert await anext(iterator) == earlier_event
+                assert await anext(iterator) == later_event
+        finally:
+            await iterator.aclose()
+            await client.close()
+
+    with (
+        patch.object(
+            client, "list_events", AsyncMock(side_effect=[[], [earlier_event, later_event]])
+        ) as list_events,
+        patch.object(client, "get_events_for_tx", AsyncMock(return_value=[later_event])),
+    ):
+        asyncio.run(replay())
+    assert [call.kwargs["after_id"] for call in list_events.await_args_list] == [10, 10]
+    assert len(session.ws_connect_calls) == 1
 
 
 def test_xian_async_watch_events_auto_falls_back_to_polling() -> None:
@@ -2825,86 +2826,6 @@ def test_xian_async_watch_events_auto_falls_back_to_polling() -> None:
 
     assert event.id == 11
     assert session.ws_connect_calls[0][0] == "ws://rpc.example:26657/websocket"
-
-
-def test_xian_async_watch_events_resolves_indexed_rows_for_live_messages() -> None:
-    wallet = Wallet()
-    config = XianClientConfig(
-        watcher=WatcherConfig(
-            mode="auto",
-            poll_interval_seconds=0.01,
-            batch_limit=25,
-            websocket_url="http://rpc.example:26657",
-        )
-    )
-    websocket = _FakeWebSocket(
-        [
-            {"jsonrpc": "2.0", "id": "xian-py-watch-events", "result": {}},
-            _ws_tx_payload(
-                {
-                    "hash": "TX-12",
-                    "events": [
-                        {
-                            "contract": "currency",
-                            "event": "Transfer",
-                            "signer": "alice",
-                            "caller": "alice",
-                            "data_indexed": {"to": "carol"},
-                            "data": {"amount": "7", "to": "carol"},
-                        }
-                    ],
-                },
-                index=1,
-            ),
-        ]
-    )
-    session = _FakeWebSocketSession(websocket=websocket)
-    client = XianAsync(
-        "http://node",
-        wallet=wallet,
-        config=config,
-        session=session,
-    )
-
-    resolved_event = IndexedEvent(
-        id=12,
-        tx_hash="TX-12",
-        block_height=12,
-        tx_index=1,
-        event_index=0,
-        contract="currency",
-        event="Transfer",
-        signer="alice",
-        caller="alice",
-        data_indexed={"to": "carol"},
-        data={"amount": "7", "to": "carol"},
-        created="2026-03-23T12:00:12Z",
-        raw={},
-    )
-
-    async def run_watch() -> IndexedEvent:
-        try:
-            async for event in client.watch_events(
-                "currency",
-                "Transfer",
-                after_id=11,
-            ):
-                return event
-        finally:
-            await client.close()
-
-    with (
-        patch.object(client, "list_events", AsyncMock(return_value=[])),
-        patch.object(
-            client,
-            "get_events_for_tx",
-            AsyncMock(return_value=[resolved_event]),
-        ) as get_events_for_tx,
-    ):
-        event = asyncio.run(run_watch())
-
-    assert event.id == 12
-    get_events_for_tx.assert_awaited_once_with("TX-12")
 
 
 def test_xian_async_watch_live_events_uses_cometbft_websocket_without_bds() -> None:
@@ -2981,65 +2902,6 @@ def test_xian_async_watch_live_events_uses_cometbft_websocket_without_bds() -> N
     assert event.data_indexed == {"to": "carol"}
     assert event.data == {"amount": "7", "to": "carol"}
     assert session.ws_connect_calls[0][0] == "ws://rpc.example:26657/websocket"
-
-
-def test_xian_async_resolve_live_indexed_events_caps_retry_sleep() -> None:
-    wallet = Wallet()
-    client = XianAsync("http://node", wallet=wallet)
-
-    live_event = LiveEvent(
-        tx_hash="TX-12",
-        block_height=12,
-        tx_index=1,
-        event_index=0,
-        contract="currency",
-        event="Transfer",
-        signer="alice",
-        caller="alice",
-        data_indexed={"to": "carol"},
-        data={"amount": "7", "to": "carol"},
-        raw={},
-    )
-    resolved_event = IndexedEvent(
-        id=12,
-        tx_hash="TX-12",
-        block_height=12,
-        tx_index=1,
-        event_index=0,
-        contract="currency",
-        event="Transfer",
-        signer="alice",
-        caller="alice",
-        data_indexed={"to": "carol"},
-        data={"amount": "7", "to": "carol"},
-        created="2026-03-23T12:00:12Z",
-        raw={},
-    )
-
-    async def run_resolve() -> list[IndexedEvent]:
-        try:
-            return await client._resolve_live_indexed_events(
-                [live_event],
-                poll_interval_seconds=30.0,
-            )
-        finally:
-            await client.close()
-
-    sleep = AsyncMock(return_value=None)
-    with (
-        patch.object(
-            client,
-            "get_events_for_tx",
-            AsyncMock(side_effect=[[], [resolved_event]]),
-        ) as get_events_for_tx,
-        patch("asyncio.sleep", sleep),
-    ):
-        events = asyncio.run(run_resolve())
-
-    assert [event.id for event in events] == [12]
-    assert get_events_for_tx.await_count == 2
-    sleep.assert_awaited_once()
-    assert sleep.await_args.args[0] == pytest.approx(1.0)
 
 
 def test_sync_watch_events_wraps_async_iterator() -> None:
