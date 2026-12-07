@@ -576,9 +576,11 @@ def test_wait_for_tx_deadline_bounds_lookup_and_poll_sleep(slow_lookup: bool) ->
         asyncio.run(check_deadline())
 
 
-@pytest.mark.parametrize(("latest_height", "first_scan_height"), [(5, 1), (10, 3)])
+@pytest.mark.parametrize(
+    ("latest_height", "earliest_height", "first_scan_height"), [(5, 1, 1), (10, 1, 3), (10, 9, 9)]
+)
 def test_wait_for_tx_async_falls_back_to_recent_block_scan(
-    latest_height: int, first_scan_height: int
+    latest_height: int, earliest_height: int, first_scan_height: int
 ) -> None:
     tx_payload = {
         "payload": {
@@ -599,6 +601,7 @@ def test_wait_for_tx_async_falls_back_to_recent_block_scan(
                     "result": {
                         "sync_info": {
                             "latest_block_height": str(latest_height),
+                            "earliest_block_height": str(earliest_height),
                         }
                     }
                 }
@@ -652,7 +655,8 @@ def test_wait_for_tx_async_falls_back_to_recent_block_scan(
     ]
 
 
-def test_wait_for_tx_scans_only_new_blocks_after_the_first_scan() -> None:
+@pytest.mark.parametrize("next_height", [2, 4])
+def test_wait_for_tx_scans_only_new_retained_blocks_after_the_first_scan(next_height: int) -> None:
     tx_hex = json.dumps({"payload": {"contract": "currency"}}).encode().hex()
     tx_hash = hashlib.sha256(tx_hex.encode("ascii")).hexdigest().upper()
     not_found = {"error": {"message": "transaction not found"}}
@@ -664,7 +668,16 @@ def test_wait_for_tx_scans_only_new_blocks_after_the_first_scan() -> None:
             _FakeResponse(not_found),
             _FakeResponse({"result": {"sync_info": {"latest_block_height": "1"}}}),
             _FakeResponse(not_found),
-            _FakeResponse({"result": {"sync_info": {"latest_block_height": "2"}}}),
+            _FakeResponse(
+                {
+                    "result": {
+                        "sync_info": {
+                            "latest_block_height": str(next_height),
+                            "earliest_block_height": str(next_height),
+                        }
+                    }
+                }
+            ),
             _FakeResponse({"result": {"block": {"data": {"txs": [_b64(tx_hex)]}}}}),
             _FakeResponse({"result": {"txs_results": [{"code": 0, "data": None}]}}),
         ]
@@ -674,11 +687,48 @@ def test_wait_for_tx_scans_only_new_blocks_after_the_first_scan() -> None:
         wait_for_tx_async("http://node", tx_hash, poll_interval_seconds=0, session=session)
     )
 
-    assert result["result"]["height"] == "2"
+    assert result["result"]["height"] == str(next_height)
     assert [url for _, url in session.calls if "/block?" in url] == [
         "http://node/block?height=1",
-        "http://node/block?height=2",
+        f"http://node/block?height={next_height}",
     ]
+
+
+def test_wait_for_tx_retries_a_temporarily_unavailable_block() -> None:
+    tx_hex = json.dumps({"payload": {"contract": "currency"}}).encode().hex()
+    tx_hash = hashlib.sha256(tx_hex.encode("ascii")).hexdigest().upper()
+    block_url = "http://node/block?height=1"
+
+    class Session(_FakeClientSession):
+        def get(self, url: str, **kwargs) -> _FakeResponse:
+            self.calls.append(("get", url))
+            if url == f"http://node/tx?hash=0x{tx_hash}":
+                return _FakeResponse({"error": {"message": "transaction indexing is disabled"}})
+            if url == "http://node/status":
+                return _FakeResponse({"result": {"sync_info": {"latest_block_height": "1"}}})
+            if url == block_url:
+                if self.calls.count(("get", block_url)) == 1:
+                    return _FakeResponse(
+                        {"error": {"data": "block at height 1 is temporarily unavailable"}}
+                    )
+                return _FakeResponse({"result": {"block": {"data": {"txs": [_b64(tx_hex)]}}}})
+            assert url == "http://node/block_results?height=1"
+            return _FakeResponse({"result": {"txs_results": [{"code": 0}]}})
+
+    session = Session()
+
+    result = asyncio.run(
+        wait_for_tx_async(
+            "http://node",
+            tx_hash,
+            timeout_seconds=0.25,
+            poll_interval_seconds=0.001,
+            session=session,
+        )
+    )
+
+    assert result["result"]["hash"] == tx_hash
+    assert session.calls.count(("get", block_url)) == 2
 
 
 @pytest.mark.parametrize(

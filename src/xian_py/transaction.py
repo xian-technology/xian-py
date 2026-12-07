@@ -542,6 +542,19 @@ def decode_execution_data(value: Any, *, vm_profile: str) -> Any:
         return decoded
 
 
+async def _read_receipt_block_txs(
+    node_url: str, height: int, session: aiohttp.ClientSession | None
+) -> list[str]:
+    block = await get_block_async(node_url, height, session=session)
+    if "error" in block:
+        error = block["error"]
+        raise RpcError(
+            error.get("data") or error.get("message") or "Block is unavailable",
+            details={"height": height, "error": error},
+        )
+    return block.get("result", {}).get("block", {}).get("data", {}).get("txs") or []
+
+
 async def _lookup_tx_in_recent_blocks_async(
     node_url: str,
     tx_hash: str,
@@ -552,12 +565,8 @@ async def _lookup_tx_in_recent_blocks_async(
     session: aiohttp.ClientSession | None = None,
 ) -> dict[str, Any] | None:
     target_hash = tx_hash.upper()
-    for height in range(max(1, start_height), end_height + 1):
-        block = await get_block_async(node_url, height, session=session)
-        block_txs = block.get("result", {}).get("block", {}).get("data", {}).get("txs") or []
-        if not block_txs:
-            continue
-
+    for height in range(start_height, end_height + 1):
+        block_txs = await _read_receipt_block_txs(node_url, height, session)
         for index, block_tx in enumerate(block_txs):
             if _hash_block_tx(block_tx) != target_hash:
                 continue
@@ -603,12 +612,18 @@ async def _scan_for_tx_async(
 ) -> tuple[dict[str, Any] | None, int]:
     status = await get_status_async(node_url, session=session)
     try:
-        latest_height = int(status["result"]["sync_info"]["latest_block_height"])
+        sync_info = status["result"]["sync_info"]
+        latest_height = int(sync_info["latest_block_height"])
     except (KeyError, TypeError, ValueError, OverflowError):
         return None, last_scanned_height
+    try:
+        earliest_height = int(sync_info.get("earliest_block_height", 1))
+    except (TypeError, ValueError, OverflowError):
+        earliest_height = 1
 
     # Limit the first scan to eight blocks, then scan each new committed height.
-    start_height = last_scanned_height + 1 if last_scanned_height else latest_height - 7
+    next_height = last_scanned_height + 1 if last_scanned_height else latest_height - 7
+    start_height = max(1, next_height, earliest_height)
     receipt = await _lookup_tx_in_recent_blocks_async(
         node_url,
         tx_hash,
@@ -661,8 +676,8 @@ async def wait_for_tx_async(
                             session=session,
                         )
                     except (TransportError, RpcError) as exc:
-                        # The block store can advance before execution results are
-                        # available. Keep the scan cursor so this block is retried.
+                        # The block or its execution results may become available
+                        # on the next poll. Leave the scan cursor in place.
                         last_error = str(exc)
                     else:
                         if fallback is not None:
