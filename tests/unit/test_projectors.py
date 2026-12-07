@@ -88,7 +88,8 @@ class _FakeWebSocket:
 
     async def receive(self):
         if not self.payloads:
-            return SimpleNamespace(type=aiohttp.WSMsgType.CLOSED, data=None)
+            # An open connection waits for another message until the worker is cancelled.
+            await asyncio.Event().wait()
         return SimpleNamespace(
             type=aiohttp.WSMsgType.TEXT,
             data=json.dumps(self.payloads.pop(0)),
@@ -298,11 +299,12 @@ class TestEventProjector(unittest.IsolatedAsyncioTestCase):
             event_sources=event_sources,
             get_cursor=lambda source: cursors[source.key],
             apply_event=apply_event,
+            poll_interval_seconds=30.0,
         )
 
         task = asyncio.create_task(projector.run_forever())
         try:
-            await asyncio.wait_for(applied_event.wait(), timeout=0.2)
+            await asyncio.wait_for(applied_event.wait(), timeout=1.5)
         finally:
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):

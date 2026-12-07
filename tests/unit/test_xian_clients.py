@@ -3816,9 +3816,9 @@ def test_xian_async_duplicate_tx_quarantines_the_automatic_nonce(
     [
         ({"check_tx": {"code": 0}, "tx_result": {"code": 0}, "height": "5"}, True, True, None),
         (
-            {"check_tx": {"code": 0}, "deliver_tx": {"code": 3, "log": "boom"}, "height": "5"},
+            {"check_tx": {"code": 0}, "tx_result": {"code": 3, "log": "boom"}, "height": "5"},
             True,
-            False,
+            True,
             "boom",
         ),
         (
@@ -3832,6 +3832,18 @@ def test_xian_async_duplicate_tx_quarantines_the_automatic_nonce(
             True,
             False,
             "no result code",
+        ),
+        (
+            {"check_tx": {"code": 0}, "tx_result": {"code": 0}, "height": "invalid"},
+            True,
+            False,
+            "Transaction was not finalized",
+        ),
+        (
+            {"check_tx": {"code": 0}, "tx_result": {"code": False}, "height": "5"},
+            True,
+            False,
+            "Transaction was not finalized",
         ),
         ({"check_tx": {"code": 7, "log": "bad nonce"}}, False, False, "bad nonce"),
         ({}, False, False, "CheckTx failed"),
@@ -3855,15 +3867,50 @@ def test_xian_async_commit_outcomes(response, accepted, finalized, message) -> N
         finally:
             await client.close()
 
-    with patch.object(
-        tr, "broadcast_tx_commit_async", AsyncMock(return_value={"result": response})
-    ):
+    data = {"result": {"hash": "hash", **response}}
+    with patch.object(tr, "broadcast_tx_commit_async", AsyncMock(return_value=data)):
         with patch.object(client, "wait_for_tx", AsyncMock()) as wait_for_tx:
             result = asyncio.run(run())
 
     wait_for_tx.assert_not_awaited()
     assert (result.submitted, result.accepted, result.finalized) == (True, accepted, finalized)
     assert result.message == message
+    assert result.response == data
+    if finalized:
+        assert result.receipt is not None
+        assert result.receipt.success is (message is None)
+        assert result.receipt.tx_hash == "hash"
+        assert result.receipt.transaction["payload"]["function"] == "transfer"
+    else:
+        assert result.receipt is None
+
+
+def test_xian_async_commit_receipt_decodes_execution_data() -> None:
+    client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
+    execution = {"status": 1, "result": "contract rejected", "chi_used": 42}
+    data = {
+        "result": {
+            "check_tx": {"code": 0},
+            "hash": "hash",
+            "height": "5",
+            "tx_result": {"code": 1, "data": _b64(json.dumps(execution))},
+        }
+    }
+
+    async def run() -> TransactionSubmission:
+        async with client:
+            return await client.send_tx(
+                "currency", "transfer", {"amount": 1}, chi=100, nonce=3, mode="commit"
+            )
+
+    with patch.object(tr, "broadcast_tx_commit_async", AsyncMock(return_value=data)):
+        result = asyncio.run(run())
+
+    assert result.finalized
+    assert result.receipt is not None
+    assert not result.receipt.success
+    assert result.receipt.execution == execution
+    assert result.receipt.chi_used == 42
 
 
 def _send_checktx(client: XianAsync, broadcast: AsyncMock, **kwargs) -> TransactionSubmission:

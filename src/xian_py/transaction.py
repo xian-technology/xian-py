@@ -7,7 +7,7 @@ synchronous client surface.
 
 import hashlib
 import json
-from asyncio import get_running_loop, sleep
+from asyncio import sleep, timeout
 from base64 import b64decode, b64encode
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -480,10 +480,10 @@ async def broadcast_tx_commit_async(
     """
     DO NOT USE IN PRODUCTION - ONLY FOR TESTS IN DEVELOPMENT!
     Submits a transaction to be included in the blockchain and
-    returns the response from CheckTx and DeliverTx.
+    returns the admission and block execution results.
     :param node_url: Node URL in format 'http://<IP>:<Port>'
     :param tx: Transaction object or exact UTF-8 JSON prepared for broadcast
-    :return: JSON data with tx hash, CheckTx and DeliverTx results
+    :return: JSON data with the transaction hash, block height, and execution result
     """
     return await _post_transaction(node_url, "broadcast_tx_commit", tx, session)
 
@@ -496,7 +496,7 @@ async def broadcast_tx_wait_async(
 ) -> dict:
     """
     Submits a transaction to be included in the blockchain and returns
-    the response from CheckTx. Does not wait for DeliverTx result.
+    the response from CheckTx before block execution.
     :param node_url: Node URL in format 'http://<IP>:<Port>'
     :param tx: Transaction object or exact UTF-8 JSON prepared for broadcast
     :return: JSON data with tx hash and CheckTx result
@@ -527,7 +527,7 @@ def _hash_block_tx(block_tx: str) -> str:
     return hashlib.sha256(b64decode(block_tx, validate=True)).hexdigest().upper()
 
 
-def _decode_block_result_data(value: Any, *, vm_profile: str) -> Any:
+def decode_execution_data(value: Any, *, vm_profile: str) -> Any:
     if value in (None, ""):
         return value
     try:
@@ -580,9 +580,7 @@ async def _lookup_tx_in_recent_blocks_async(
             tx_result = dict(txs_results[index])
             if "code" not in tx_result:
                 raise RpcError("Transaction execution result is missing its status code")
-            tx_result["data"] = _decode_block_result_data(
-                tx_result.get("data"), vm_profile=vm_profile
-            )
+            tx_result["data"] = decode_execution_data(tx_result.get("data"), vm_profile=vm_profile)
             return {
                 "result": {
                     "hash": target_hash,
@@ -593,6 +591,33 @@ async def _lookup_tx_in_recent_blocks_async(
                 }
             }
     return None
+
+
+async def _scan_for_tx_async(
+    node_url: str,
+    tx_hash: str,
+    *,
+    last_scanned_height: int,
+    vm_profile: str,
+    session: aiohttp.ClientSession | None,
+) -> tuple[dict[str, Any] | None, int]:
+    status = await get_status_async(node_url, session=session)
+    try:
+        latest_height = int(status["result"]["sync_info"]["latest_block_height"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None, last_scanned_height
+
+    # Limit the first scan to eight blocks, then scan each new committed height.
+    start_height = last_scanned_height + 1 if last_scanned_height else latest_height - 7
+    receipt = await _lookup_tx_in_recent_blocks_async(
+        node_url,
+        tx_hash,
+        start_height=start_height,
+        end_height=latest_height,
+        vm_profile=vm_profile,
+        session=session,
+    )
+    return receipt, max(last_scanned_height, latest_height)
 
 
 async def wait_for_tx_async(
@@ -607,66 +632,44 @@ async def wait_for_tx_async(
     """
     Poll the node until a transaction becomes available or timeout expires.
     """
-    deadline = get_running_loop().time() + timeout_seconds
     last_error: str | None = None
     last_scanned_height = 0
-    initial_block_scan_window = 8
 
-    while True:
-        latest_height = None
-        try:
-            data = await get_tx_async(
-                node_url,
-                tx_hash,
-                vm_profile=vm_profile,
-                session=session,
-            )
-        except TransportError as exc:
-            last_error = str(exc)
-        else:
-            if "error" not in data:
-                return data
-
-            last_error = data["error"].get("data") or data["error"].get("message")
-            try:
-                status = await get_status_async(node_url, session=session)
-                latest_height_raw = (
-                    status.get("result", {}).get("sync_info", {}).get("latest_block_height")
-                )
-                latest_height = int(latest_height_raw) if latest_height_raw is not None else None
-            except TransportError as exc:
-                last_error = str(exc)
-            except Exception:
-                latest_height = None
-
-        if latest_height is not None:
-            scan_from = (
-                max(1, latest_height - initial_block_scan_window + 1)
-                if last_scanned_height == 0
-                else last_scanned_height + 1
-            )
-            if scan_from <= latest_height:
+    try:
+        async with timeout(timeout_seconds):
+            while True:
                 try:
-                    fallback = await _lookup_tx_in_recent_blocks_async(
+                    data = await get_tx_async(
                         node_url,
                         tx_hash,
-                        start_height=scan_from,
-                        end_height=latest_height,
                         vm_profile=vm_profile,
                         session=session,
                     )
-                except (TransportError, RpcError) as exc:
-                    # The block store can advance before execution results are
-                    # available. Keep the scan cursor so this block is retried.
+                except TransportError as exc:
                     last_error = str(exc)
                 else:
-                    if fallback is not None:
-                        return fallback
-                    last_scanned_height = latest_height
+                    if "error" not in data:
+                        return data
 
-        if get_running_loop().time() >= deadline:
-            raise TxTimeoutError(
-                f"Timed out waiting for transaction {tx_hash}: {last_error or 'not found'}"
-            )
+                    last_error = data["error"].get("data") or data["error"].get("message")
+                    try:
+                        fallback, last_scanned_height = await _scan_for_tx_async(
+                            node_url,
+                            tx_hash,
+                            last_scanned_height=last_scanned_height,
+                            vm_profile=vm_profile,
+                            session=session,
+                        )
+                    except (TransportError, RpcError) as exc:
+                        # The block store can advance before execution results are
+                        # available. Keep the scan cursor so this block is retried.
+                        last_error = str(exc)
+                    else:
+                        if fallback is not None:
+                            return fallback
 
-        await sleep(poll_interval_seconds)
+                await sleep(poll_interval_seconds)
+    except TimeoutError as exc:
+        raise TxTimeoutError(
+            f"Timed out waiting for transaction {tx_hash}: {last_error or 'not found'}"
+        ) from exc

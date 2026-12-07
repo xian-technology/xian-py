@@ -255,6 +255,10 @@ with Xian("http://127.0.0.1:26657", wallet=wallet) as client:
         print(submission.receipt.success, submission.receipt.chi_used)
 ```
 
+`finalized` indicates inclusion in a committed block, including failed execution.
+Read `receipt.success` for the execution outcome. The client gets the receipt
+from the `commit` response or by polling with `wait_for_tx=True`.
+
 `estimate_chi` returns the simulated `estimated` chi with the full
 `simulation`. `chi_to_supply(estimated)` turns it into the chi to supply: the
 estimate plus `CHI_ESTIMATE_MARGIN` (2 chi), never more than the chain's

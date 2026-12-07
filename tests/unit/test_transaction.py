@@ -9,7 +9,7 @@ import aiohttp
 import pytest
 from xian_runtime_types.decimal import ContractingDecimal
 
-from xian_py.exception import TransactionError, TransportError, XianException
+from xian_py.exception import TransactionError, TransportError, TxTimeoutError, XianException
 from xian_py.formatting import format_dictionary
 from xian_py.transaction import (
     PreparedTransaction,
@@ -549,7 +549,37 @@ def test_wait_for_tx_async_retries_transient_transport_errors() -> None:
     assert get_tx_async.await_count == 2
 
 
-def test_wait_for_tx_async_falls_back_to_recent_block_scan() -> None:
+@pytest.mark.parametrize("slow_lookup", [True, False])
+def test_wait_for_tx_deadline_bounds_lookup_and_poll_sleep(slow_lookup: bool) -> None:
+    async def lookup(*args, **kwargs):
+        if slow_lookup:
+            await asyncio.Event().wait()
+        return {"error": {"message": "transaction not found"}}
+
+    async def check_deadline():
+        return await asyncio.wait_for(
+            wait_for_tx_async(
+                "http://node",
+                "abc123",
+                timeout_seconds=0.01,
+                poll_interval_seconds=60,
+                session=_FakeClientSession(get_responses=[_FakeResponse({})]),
+            ),
+            timeout=1,
+        )
+
+    expected = "not found" if slow_lookup else "transaction not found"
+    with (
+        patch("xian_py.transaction.get_tx_async", side_effect=lookup),
+        pytest.raises(TxTimeoutError, match=f"abc123: {expected}$"),
+    ):
+        asyncio.run(check_deadline())
+
+
+@pytest.mark.parametrize(("latest_height", "first_scan_height"), [(5, 1), (10, 3)])
+def test_wait_for_tx_async_falls_back_to_recent_block_scan(
+    latest_height: int, first_scan_height: int
+) -> None:
     tx_payload = {
         "payload": {
             "contract": "currency",
@@ -568,7 +598,7 @@ def test_wait_for_tx_async_falls_back_to_recent_block_scan() -> None:
                 {
                     "result": {
                         "sync_info": {
-                            "latest_block_height": "5",
+                            "latest_block_height": str(latest_height),
                         }
                     }
                 }
@@ -611,14 +641,43 @@ def test_wait_for_tx_async_falls_back_to_recent_block_scan() -> None:
         )
 
     assert result["result"]["hash"] == tx_hash
-    assert result["result"]["height"] == "1"
+    assert result["result"]["height"] == str(first_scan_height)
     assert result["result"]["tx"]["payload"]["kwargs"]["to"] == "bob"
     assert result["result"]["tx_result"]["data"]["result"] == "ok"
     assert fake_session.calls == [
         ("get", f"http://node/tx?hash=0x{tx_hash}"),
         ("get", "http://node/status"),
-        ("get", "http://node/block?height=1"),
-        ("get", "http://node/block_results?height=1"),
+        ("get", f"http://node/block?height={first_scan_height}"),
+        ("get", f"http://node/block_results?height={first_scan_height}"),
+    ]
+
+
+def test_wait_for_tx_scans_only_new_blocks_after_the_first_scan() -> None:
+    tx_hex = json.dumps({"payload": {"contract": "currency"}}).encode().hex()
+    tx_hash = hashlib.sha256(tx_hex.encode("ascii")).hexdigest().upper()
+    not_found = {"error": {"message": "transaction not found"}}
+    session = _FakeClientSession(
+        get_responses=[
+            _FakeResponse(not_found),
+            _FakeResponse({"result": {"sync_info": {"latest_block_height": "1"}}}),
+            _FakeResponse({"result": {"block": {"data": {"txs": []}}}}),
+            _FakeResponse(not_found),
+            _FakeResponse({"result": {"sync_info": {"latest_block_height": "1"}}}),
+            _FakeResponse(not_found),
+            _FakeResponse({"result": {"sync_info": {"latest_block_height": "2"}}}),
+            _FakeResponse({"result": {"block": {"data": {"txs": [_b64(tx_hex)]}}}}),
+            _FakeResponse({"result": {"txs_results": [{"code": 0, "data": None}]}}),
+        ]
+    )
+
+    result = asyncio.run(
+        wait_for_tx_async("http://node", tx_hash, poll_interval_seconds=0, session=session)
+    )
+
+    assert result["result"]["height"] == "2"
+    assert [url for _, url in session.calls if "/block?" in url] == [
+        "http://node/block?height=1",
+        "http://node/block?height=2",
     ]
 
 

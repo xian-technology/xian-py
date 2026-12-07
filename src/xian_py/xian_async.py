@@ -68,11 +68,6 @@ _SIMULATION_DATETIME_RE = re.compile(
 )
 
 
-def _executed_in_block(response: dict[str, Any], deliver_tx: dict[str, Any]) -> bool:
-    """A commit response proves execution only with a zero code at a real height."""
-    return deliver_tx.get("code", 1) == 0 and str(response.get("height") or "0") != "0"
-
-
 def _require_executed(simulation: dict[str, Any]) -> dict[str, Any]:
     """A simulation whose call failed describes a transaction that fails."""
     if simulation.get("status") not in (None, 0):
@@ -850,7 +845,7 @@ class XianAsync:
             return TransactionSubmission.from_dict(result)
 
         result["response"] = data
-        self._apply_broadcast_outcome(result, data, mode, prepared_tx.tx_hash)
+        self._apply_broadcast_outcome(result, data, mode, prepared_tx.tx_hash, tx)
         if wait_for_tx and self._awaits_receipt(result, data, mode):
             result["receipt"] = await wait(result["tx_hash"])
             result["finalized"] = True
@@ -936,6 +931,7 @@ class XianAsync:
         data: dict[str, Any],
         mode: str,
         local_tx_hash: str,
+        tx: dict[str, Any],
     ) -> None:
         duplicate_log = self._duplicate_tx_log(data)
         if duplicate_log is not None:
@@ -952,33 +948,45 @@ class XianAsync:
         response = data.get("result", {})
         result["submitted"] = True
         result["tx_hash"] = response.get("hash") or local_tx_hash
-        self._apply_admission_outcome(result, response, mode)
+        self._apply_admission_outcome(result, response, mode, tx)
 
-    @classmethod
     def _apply_admission_outcome(
-        cls, result: dict[str, Any], response: dict[str, Any], mode: str
+        self, result: dict[str, Any], response: dict[str, Any], mode: str, tx: dict[str, Any]
     ) -> None:
-        """Record what the node's answer for ``mode`` proves about the transaction."""
-        if mode == "commit":
-            cls._apply_commit_outcome(result, response)
-        elif mode == "async":
+        if mode == "async":
             result["accepted"] = None
-        else:
-            result["accepted"] = response.get("code", 1) == 0
-            if not result["accepted"]:
-                result["message"] = response.get("log") or "CheckTx failed"
-
-    @staticmethod
-    def _apply_commit_outcome(result: dict[str, Any], response: dict[str, Any]) -> None:
-        check_tx = response.get("check_tx", {})
-        deliver_tx = response.get("deliver_tx") or response.get("tx_result") or {}
-        accepted = check_tx.get("code", 1) == 0
-        finalized = accepted and _executed_in_block(response, deliver_tx)
-        result.update(accepted=accepted, finalized=finalized)
-        if not accepted:
+            return
+        check_tx = response.get("check_tx", {}) if mode == "commit" else response
+        admission_code = check_tx.get("code")
+        result["accepted"] = type(admission_code) is int and admission_code == 0
+        if not result["accepted"]:
             result["message"] = check_tx.get("log") or "CheckTx failed"
-        elif not finalized:
-            result["message"] = deliver_tx.get("log") or "Transaction was not finalized"
+        elif mode == "commit":
+            self._apply_commit_outcome(result, response, tx)
+
+    def _apply_commit_outcome(
+        self, result: dict[str, Any], response: dict[str, Any], tx: dict[str, Any]
+    ) -> None:
+        tx_result = response.get("tx_result") or {}
+        height = str(response.get("height", ""))
+        if type(tx_result.get("code")) is not int or not re.fullmatch(r"[0-9]*[1-9][0-9]*", height):
+            result["message"] = tx_result.get("log") or "Transaction was not finalized"
+            return
+
+        execution = tr.decode_execution_data(
+            tx_result.get("data"), vm_profile=self.config.vm_profile
+        )
+        receipt = self._normalize_tx_lookup(
+            {
+                "result": {
+                    "hash": result["tx_hash"],
+                    "height": response["height"],
+                    "tx": tx,
+                    "tx_result": {**tx_result, "data": execution},
+                }
+            }
+        )
+        result.update(finalized=True, receipt=receipt, message=receipt.message)
 
     async def send(
         self,

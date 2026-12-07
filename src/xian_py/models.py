@@ -102,6 +102,8 @@ class TransactionReceipt:
 
 @dataclass(frozen=True)
 class TransactionSubmission:
+    """Finalized submissions have a committed block and a receipt with the execution outcome."""
+
     submitted: bool
     accepted: bool | None
     finalized: bool
