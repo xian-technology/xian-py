@@ -183,6 +183,33 @@ class TestProjectorHelpers(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_sqlite_projection_state_uses_default_connection_rows(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        try:
+            state = SQLiteProjectionState(connection)
+            state.init_schema()
+            state.set_int("cursor:Issue", 10)
+
+            assert state.get_int("cursor:Issue") == 10
+            assert state.list_ints() == {"cursor:Issue": 10}
+            assert connection.row_factory is None
+        finally:
+            connection.close()
+
+    def test_sqlite_projection_state_matches_a_literal_prefix(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        try:
+            connection.row_factory = sqlite3.Row
+            state = SQLiteProjectionState(connection)
+            state.init_schema()
+            state.set_int("cursor_%:Issue", 10)
+            state.set_int("cursorX:Issue", 20)
+            state.set_int("Cursor_%:Issue", 30)
+
+            assert state.list_ints(prefix="cursor_%:", strip_prefix="cursor_%:") == {"Issue": 10}
+        finally:
+            connection.close()
+
 
 class TestEventProjector(unittest.IsolatedAsyncioTestCase):
     async def test_sync_once_orders_events_and_passes_hydration(self) -> None:

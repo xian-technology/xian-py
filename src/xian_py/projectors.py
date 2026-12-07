@@ -70,11 +70,11 @@ class SQLiteProjectionState:
         )
 
     def get_int(self, name: str, *, default: int = 0) -> int:
-        row = self.connection.execute(
+        row = self._read(
             f"SELECT value FROM {self.table_name} WHERE name = ?",
             (name,),
         ).fetchone()
-        return int(row["value"]) if row is not None else default
+        return int(row[0]) if row is not None else default
 
     def list_ints(
         self,
@@ -82,20 +82,22 @@ class SQLiteProjectionState:
         prefix: str | None = None,
         strip_prefix: str | None = None,
     ) -> dict[str, int]:
-        if prefix is None:
-            rows = self.connection.execute(f"SELECT name, value FROM {self.table_name}").fetchall()
-        else:
-            rows = self.connection.execute(
-                f"SELECT name, value FROM {self.table_name} WHERE name LIKE ?",
-                (f"{prefix}%",),
-            ).fetchall()
+        rows = self._read(
+            f"SELECT name, value FROM {self.table_name} WHERE instr(name, ?) = 1",
+            (prefix or "",),
+        )
         values: dict[str, int] = {}
-        for row in rows:
-            name = str(row["name"])
-            if strip_prefix is not None and name.startswith(strip_prefix):
-                name = name[len(strip_prefix) :]
-            values[name] = int(row["value"])
+        for raw_name, value in rows:
+            name = str(raw_name)
+            if strip_prefix is not None:
+                name = name.removeprefix(strip_prefix)
+            values[name] = int(value)
         return values
+
+    def _read(self, query: str, parameters: tuple[str, ...]) -> sqlite3.Cursor:
+        cursor = self.connection.cursor()
+        cursor.row_factory = None
+        return cursor.execute(query, parameters)
 
     def set_int(self, name: str, value: int) -> None:
         self.connection.execute(

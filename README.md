@@ -409,7 +409,6 @@ from xian_py import (
 
 async def main() -> None:
     connection = sqlite3.connect("projection.db")
-    connection.row_factory = sqlite3.Row
     connection.execute(
         "CREATE TABLE IF NOT EXISTS transfers "
         "(event_id INTEGER PRIMARY KEY, tx_hash TEXT, amount TEXT)"
