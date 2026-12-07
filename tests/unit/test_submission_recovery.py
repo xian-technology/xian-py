@@ -53,6 +53,54 @@ def test_uncertain_submission_quarantines_nonce_and_exposes_identity():
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    "refused",
+    [
+        {"error": {"data": "endpoint is closed while node is catching up"}},
+        {"result": {"code": 1, "log": "CheckTx refused the retry"}},
+    ],
+)
+@pytest.mark.parametrize("wait_for_tx", [False, True])
+def test_refused_retry_preserves_the_original_lost_broadcast(refused, wait_for_tx):
+    async def scenario():
+        config = XianClientConfig(retry=RetryPolicy(max_attempts=2, initial_delay_seconds=0))
+        async with XianAsync("http://unused", chain_id="local", config=config) as client:
+            lost_response = TransportError("lost response")
+            broadcast = AsyncMock(side_effect=[lost_response, refused])
+            with (
+                patch.object(tr, "get_nonce_async", AsyncMock(return_value=7)),
+                patch.object(tr, "broadcast_tx_wait_async", broadcast),
+                patch.object(tr, "wait_for_tx_async", AsyncMock()) as lookup,
+            ):
+                if wait_for_tx:
+
+                    async def find_receipt(_url, tx_hash, **kwargs):
+                        return {"result": {"hash": tx_hash, "tx_result": {"code": 0}}}
+
+                    lookup.side_effect = find_receipt
+                    result = await client.send_tx(
+                        "currency", "transfer", {}, chi=100, wait_for_tx=True
+                    )
+                    tx_hash = result.tx_hash
+                    assert result.finalized and result.receipt.success
+                    assert lookup.await_args.args[1] == tx_hash
+                else:
+                    with pytest.raises(TransportError, match="lost response") as lost:
+                        await client.send_tx("currency", "transfer", {}, chi=100)
+                    tx_hash = lost.value.details["tx_hash"]
+                    with pytest.raises(NonceReservationError) as blocked:
+                        await client.send_tx("currency", "transfer", {}, chi=100)
+                    assert blocked.value.details == {"nonce": 7, "tx_hash": tx_hash}
+                    lookup.assert_not_awaited()
+
+                assert [call.args[1].tx_hash for call in broadcast.await_args_list] == [
+                    tx_hash,
+                    tx_hash,
+                ]
+
+    asyncio.run(scenario())
+
+
 def test_automatic_broadcasts_wait_for_preceding_admission():
     async def scenario():
         async with XianAsync("http://unused", chain_id="local") as client:

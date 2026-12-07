@@ -451,21 +451,21 @@ class XianAsync:
                     retry.max_delay_seconds,
                 )
 
-    async def _retry_broadcast(self, operation):
+    async def _retry_broadcast(
+        self, operation: Callable[[], Awaitable[dict[str, Any]]]
+    ) -> tuple[dict[str, Any], TransportError | None]:
         retry = self.config.retry
         attempts = max(retry.max_attempts, 1)
         delay = max(retry.initial_delay_seconds, 0.0)
+        lost_response = None
 
         for attempt in range(1, attempts + 1):
             try:
-                return await operation()
-            except Exception as exc:
-                if (
-                    not retry.retry_transport_errors
-                    or not isinstance(exc, TransportError)
-                    or attempt >= attempts
-                ):
+                return await operation(), lost_response
+            except TransportError as exc:
+                if not retry.retry_transport_errors or attempt >= attempts:
                     raise
+                lost_response = exc
                 await self._emit_retry_event(
                     operation="broadcast",
                     attempt=attempt,
@@ -837,15 +837,20 @@ class XianAsync:
 
         reservation.broadcast_started = True
         try:
-            data = await self._retry_broadcast(lambda: self._broadcast_once(mode, prepared_tx))
+            data, lost_response = await self._retry_broadcast(
+                lambda: self._broadcast_once(mode, prepared_tx)
+            )
+            result["response"] = data
+            self._apply_broadcast_outcome(result, data, mode, prepared_tx.tx_hash, tx)
+            if lost_response is not None and result["accepted"] is False:
+                # The refusal describes only the retry. The earlier attempt may have landed.
+                raise lost_response
         except TransportError as exc:
             if not wait_for_tx:
                 raise
             await self._recover_by_local_hash(result, exc, prepared_tx.tx_hash, wait)
             return TransactionSubmission.from_dict(result)
 
-        result["response"] = data
-        self._apply_broadcast_outcome(result, data, mode, prepared_tx.tx_hash, tx)
         if wait_for_tx and self._awaits_receipt(result, data, mode):
             result["receipt"] = await wait(result["tx_hash"])
             result["finalized"] = True
