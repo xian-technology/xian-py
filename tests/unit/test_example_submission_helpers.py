@@ -29,7 +29,7 @@ HELPERS = (
 def successful_submission() -> TransactionSubmission:
     return TransactionSubmission(
         submitted=True,
-        accepted=True,
+        admission="accepted",
         finalized=True,
         tx_hash="ABC",
         mode="checktx",
@@ -52,7 +52,7 @@ def successful_submission() -> TransactionSubmission:
 def failed_submission() -> TransactionSubmission:
     return TransactionSubmission(
         submitted=True,
-        accepted=True,
+        admission="accepted",
         finalized=True,
         tx_hash="ABC",
         mode="checktx",

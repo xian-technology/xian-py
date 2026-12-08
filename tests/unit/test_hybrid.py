@@ -218,7 +218,7 @@ def test_online_wallet_upgrades_policy_and_posts_binary_body(prior_policy):
         patch.object(client, "get_state", query),
         patch("xian_py.transaction.request_json_async", side_effect=rpc),
     ):
-        assert asyncio.run(send()).accepted
+        assert asyncio.run(send()).admission == "accepted"
     assert [entry.args for entry in query.await_args_list] == [
         ("_accounts", "policy"),
         ("_accounts", "records", backup["sender"]),

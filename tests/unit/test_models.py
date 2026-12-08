@@ -1,6 +1,20 @@
 from decimal import Decimal
 
-from xian_py.models import DexCandle, IndexedEvent, IndexedTransaction, StateEntry
+import pytest
+
+from xian_py.models import (
+    DexCandle,
+    IndexedEvent,
+    IndexedTransaction,
+    StateEntry,
+    TransactionSubmission,
+)
+
+
+@pytest.mark.parametrize("data", [{}, {"admission": "cached"}, {"admission": True}])
+def test_submission_requires_an_explicit_admission(data) -> None:
+    with pytest.raises(ValueError, match="admission"):
+        TransactionSubmission.from_dict(data)
 
 
 def test_indexed_event_from_dict_decodes_json_payload_fields() -> None:

@@ -7,11 +7,12 @@ synchronous client surface.
 
 import hashlib
 import json
+import re
 from asyncio import sleep, timeout
 from base64 import b64decode, b64encode
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 import aiohttp
@@ -30,7 +31,73 @@ from xian_py.exception import (
     XianException,
 )
 from xian_py.formatting import check_format_of_payload, format_dictionary
+from xian_py.models import TransactionAdmission
 from xian_py.wallet import Wallet
+
+_DUPLICATE_TX_RE = re.compile(r"tx already exists in (?:cache|mempool)", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class BroadcastOutcome:
+    submitted: bool
+    admission: TransactionAdmission
+    message: Any = None
+    tx_hash: str | None = None
+    duplicate: bool = False
+
+
+def _rpc_object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _duplicate_tx_log(
+    error: dict[str, Any], result: dict[str, Any], check_tx: dict[str, Any]
+) -> str | None:
+    for message in (
+        error.get("data"),
+        error.get("message"),
+        result.get("log"),
+        check_tx.get("log"),
+    ):
+        if isinstance(message, str) and _DUPLICATE_TX_RE.search(message):
+            return message
+    return None
+
+
+def _classify_check_tx(check_tx: dict[str, Any], tx_hash: str | None) -> BroadcastOutcome:
+    code = check_tx.get("code")
+    log = check_tx.get("log")
+    if type(code) is not int or not 0 <= code <= 0xFFFF_FFFF:
+        return BroadcastOutcome(True, "unknown", log or "CheckTx outcome unavailable", tx_hash)
+    if check_tx.get("codespace") == "mempool":
+        # Malachite wraps node-level refusals in a CheckTx-shaped response.
+        return BroadcastOutcome(code == 0, "unknown", log, tx_hash)
+    if code == 0:
+        return BroadcastOutcome(True, "accepted", tx_hash=tx_hash)
+    return BroadcastOutcome(True, "rejected", log or "CheckTx failed", tx_hash)
+
+
+def classify_broadcast_response(
+    data: dict[str, Any], *, mode: Literal["async", "checktx", "commit"] = "checktx"
+) -> BroadcastOutcome:
+    """Classify a broadcast response without inferring admission from a receipt."""
+    result = _rpc_object(data.get("result"))
+    error = _rpc_object(data.get("error"))
+    hash_value = result.get("hash")
+    tx_hash = hash_value if isinstance(hash_value, str) else None
+    check_tx = _rpc_object(result.get("check_tx"))
+    duplicate = _duplicate_tx_log(error, result, check_tx)
+    if duplicate is not None:
+        return BroadcastOutcome(True, "unknown", duplicate, tx_hash, duplicate=True)
+    if "error" in data:
+        message = error.get("data") or error.get("message") or "RPC error"
+        if mode == "commit":
+            # A commit failure can arrive after the node admitted the transaction.
+            raise TransportError(str(message), details={"response": data})
+        return BroadcastOutcome(False, "unknown", message, tx_hash)
+    if mode == "async":
+        return BroadcastOutcome(True, "unknown", tx_hash=tx_hash)
+    return _classify_check_tx(check_tx if mode == "commit" else result, tx_hash)
 
 
 def _compact_parts(document):

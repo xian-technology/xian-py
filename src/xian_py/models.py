@@ -107,7 +107,7 @@ class TransactionSubmission:
     """Admission records the observed CheckTx response. The receipt gives execution."""
 
     submitted: bool
-    accepted: bool | None
+    admission: TransactionAdmission
     finalized: bool
     tx_hash: str | None
     mode: str
@@ -117,16 +117,18 @@ class TransactionSubmission:
     message: Any
     response: dict[str, Any]
     receipt: TransactionReceipt | None
-    admission: TransactionAdmission = "unknown"
+
+    def __post_init__(self) -> None:
+        if self.admission not in ("accepted", "rejected", "unknown"):
+            raise ValueError("admission must be accepted, rejected, or unknown")
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "TransactionSubmission":
         raw_dict = dict(raw)
         receipt = raw_dict.get("receipt")
-        admission = raw_dict.get("admission")
         return cls(
             submitted=bool(raw_dict.get("submitted")),
-            accepted=raw_dict.get("accepted"),
+            admission=raw_dict.get("admission"),
             finalized=bool(raw_dict.get("finalized")),
             tx_hash=raw_dict.get("tx_hash"),
             mode=str(raw_dict.get("mode")),
@@ -140,7 +142,6 @@ class TransactionSubmission:
             else TransactionReceipt.from_lookup(receipt)
             if isinstance(receipt, Mapping)
             else None,
-            admission=admission if admission in ("accepted", "rejected") else "unknown",
         )
 
 

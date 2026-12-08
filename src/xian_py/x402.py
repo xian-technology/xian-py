@@ -604,17 +604,11 @@ def verify_xian_x402_payment(
 
 def _settlement_outcome(submission: Any, *, wait_for_tx: bool | None) -> tuple[bool, str | None]:
     """Whether a settlement submission paid, and the error when it did not."""
-    receipt = submission.receipt
-    receipt_failed = receipt is not None and not receipt.success
-    success = (
-        submission.submitted
-        and submission.accepted is not False
-        and not receipt_failed
-        and (not wait_for_tx or submission.finalized)
-    )
-    if success:
+    if submission.finalized and submission.receipt is not None:
+        return (True, None) if submission.receipt.success else (False, submission.receipt.message)
+    if not wait_for_tx and submission.submitted and submission.admission != "rejected":
         return True, None
-    return False, receipt.message if receipt_failed else submission.message
+    return False, submission.message
 
 
 class XianX402Facilitator:
