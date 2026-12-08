@@ -18,7 +18,7 @@ from xian_py.config import (
     WatcherConfig,
     XianClientConfig,
 )
-from xian_py.exception import AbciError, SimulationError, TransportError, TxTimeoutError
+from xian_py.exception import AbciError, RpcError, SimulationError, TransportError, TxTimeoutError
 from xian_py.models import (
     BdsStatus,
     DeveloperRewardSummary,
@@ -2510,6 +2510,58 @@ def test_xian_async_watch_blocks_yields_new_blocks_from_rpc() -> None:
     assert [block.tx_count for block in blocks] == [1, 2]
 
 
+def test_watch_blocks_reports_history_pruned_before_the_next_block() -> None:
+    client = XianAsync("http://node")
+
+    def tip(height, floor):
+        return NodeStatus.from_status_response(
+            {
+                "result": {
+                    "sync_info": {"latest_block_height": height, "earliest_block_height": floor}
+                }
+            }
+        )
+
+    block = IndexedBlock.from_dict({"height": 12})
+
+    async def watch() -> None:
+        async with client:
+            stream = client.watch_blocks(start_height=12, poll_interval_seconds=0.01)
+            async with asyncio.timeout(1):
+                assert await anext(stream) == block
+                with pytest.raises(RpcError, match="Block 13 is below the retained height 14"):
+                    await anext(stream)
+
+    with (
+        patch.object(
+            client, "get_node_status", AsyncMock(side_effect=[tip(12, "12"), tip(16, "14")])
+        ),
+        patch.object(client, "_get_live_block", AsyncMock(return_value=block)) as read_block,
+    ):
+        asyncio.run(watch())
+    read_block.assert_awaited_once_with(12)
+
+
+def test_watch_blocks_rejects_an_rpc_response_for_another_height() -> None:
+    client = XianAsync("http://node")
+    tip = NodeStatus.from_status_response(
+        {"result": {"sync_info": {"latest_block_height": "16", "earliest_block_height": "12"}}}
+    )
+    payload = {"result": {"block": {"header": {"height": "14"}}}}
+
+    async def watch() -> None:
+        async with client:
+            stream = client.watch_blocks(start_height=12)
+            with pytest.raises(RpcError, match="returned height 14 for requested block 12"):
+                await anext(stream)
+
+    with (
+        patch.object(client, "get_node_status", AsyncMock(return_value=tip)),
+        patch.object(tr, "request_json_async", AsyncMock(return_value=payload)),
+    ):
+        asyncio.run(watch())
+
+
 def test_xian_async_get_block_falls_back_to_live_rpc_when_index_is_missing() -> None:
     wallet = Wallet()
     client = XianAsync("http://node", wallet=wallet)
@@ -2826,6 +2878,40 @@ def test_xian_async_watch_events_auto_falls_back_to_polling() -> None:
 
     assert event.id == 11
     assert session.ws_connect_calls[0][0] == "ws://rpc.example:26657/websocket"
+
+
+def test_indexed_watcher_keeps_polling_after_websocket_disconnect() -> None:
+    websocket = _FakeWebSocket([{"id": "xian-py-watch-events", "result": {}}])
+
+    class DroppedWebSocketSession(_FakeWebSocketSession):
+        def ws_connect(self, url: str, **kwargs):
+            if self.ws_connect_calls:
+                self.connect_error = OSError("websocket unavailable")
+            return super().ws_connect(url, **kwargs)
+
+    client = XianAsync(
+        "http://node",
+        config=XianClientConfig(watcher=WatcherConfig(mode="auto", poll_interval_seconds=0.01)),
+        session=DroppedWebSocketSession(websocket=websocket),
+    )
+    first = IndexedEvent.from_dict({"id": 11, "tx_hash": "TX-11"})
+    second = IndexedEvent.from_dict({"id": 12, "tx_hash": "TX-12"})
+
+    async def watch() -> None:
+        async with client:
+            iterator = client.watch_events("currency", "Transfer", after_id=10)
+            try:
+                async with asyncio.timeout(1):
+                    assert await anext(iterator) == first
+                    assert await anext(iterator) == second
+            finally:
+                await iterator.aclose()
+
+    with patch.object(
+        client, "list_events", AsyncMock(side_effect=[[first], [], [second]])
+    ) as read:
+        asyncio.run(watch())
+    assert [call.kwargs["after_id"] for call in read.await_args_list] == [10, 11, 11]
 
 
 def test_xian_async_watch_live_events_uses_cometbft_websocket_without_bds() -> None:

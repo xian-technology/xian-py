@@ -174,6 +174,7 @@ class NodeStatus:
     latest_block_time_iso: str | None
     catching_up: bool | None
     raw: dict[str, Any]
+    earliest_block_height: int | None = None
 
     @classmethod
     def from_status_response(cls, raw: Mapping[str, Any]) -> "NodeStatus":
@@ -202,6 +203,7 @@ class NodeStatus:
             latest_block_time_iso=sync_info.get("latest_block_time"),
             catching_up=(bool(catching_up) if isinstance(catching_up, bool) else None),
             raw=raw_dict,
+            earliest_block_height=_coerce_int(sync_info.get("earliest_block_height")),
         )
 
 
