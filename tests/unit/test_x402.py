@@ -309,7 +309,7 @@ class _FakeContract:
         self.calls.append((function, kwargs))
         return SimpleNamespace(
             submitted=True,
-            accepted=True,
+            admission="accepted",
             finalized=True,
             receipt=self.receipt,
             message=None,

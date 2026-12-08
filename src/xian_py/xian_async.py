@@ -56,14 +56,12 @@ from xian_py.models import (
     StateEntry,
     TokenBalancePage,
     TokenContractPage,
-    TransactionAdmission,
     TransactionReceipt,
     TransactionSubmission,
 )
 from xian_py.nonce import NonceState, Reservation
 from xian_py.wallet import Wallet
 
-_DUPLICATE_TX_RE = re.compile(r"tx already exists in (?:cache|mempool)", re.IGNORECASE)
 _SIMULATION_DATETIME_RE = re.compile(
     r"(?<=:\s)(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?)(?=[,}])"
 )
@@ -89,32 +87,15 @@ def _balance_value(balance: Any) -> int | ContractingDecimal:
     raise TypeError(f"Unsupported balance type: {type(balance)}")
 
 
-def _refused_by_node(result: TransactionSubmission) -> bool:
-    """The node refused the transaction: CheckTx answered a nonzero code, or
-    a sync/async broadcast got a JSON-RPC error (mempool full, catching up,
-    too large), which CometBFT answers before its mempool takes the bytes.
-    A commit-mode error can come after admission (inclusion timeout)."""
-    response = result.response.get("result", {})
-    code = response.get("check_tx", response).get("code")
-    if code is not None:
-        return code != 0
-    return "error" in result.response and result.mode != "commit"
-
-
-def _observed_admission(code: object, codespace: object) -> TransactionAdmission:
-    # Malachite can wrap a node-level mempool refusal in this response shape.
-    if type(code) is not int or not 0 <= code <= 0xFFFF_FFFF or codespace == "mempool":
-        return "unknown"
-    return "accepted" if code == 0 else "rejected"
-
-
 def _settle_nonce_reservation(
     state: NonceState, reservation: Reservation, result: TransactionSubmission
 ) -> None:
     """Release a refused nonce; keep an uncertain broadcast's nonce reserved."""
-    if result.accepted is False and _refused_by_node(result):
+    if result.finalized:
+        return
+    if not result.submitted or result.admission == "rejected":
         state.reject(reservation)
-    elif result.accepted is False or (result.accepted is None and not result.finalized):
+    elif result.admission == "unknown":
         state.quarantine(reservation)
 
 
@@ -497,22 +478,6 @@ class XianAsync:
         return False
 
     @staticmethod
-    def _duplicate_tx_log(data: dict[str, Any]) -> str | None:
-        """Return the node's duplicate-transaction message from any broadcast mode."""
-        error = data.get("error") if isinstance(data.get("error"), dict) else {}
-        response = data.get("result") if isinstance(data.get("result"), dict) else {}
-        check_tx = response.get("check_tx") if isinstance(response.get("check_tx"), dict) else {}
-        for message in (
-            error.get("data"),
-            error.get("message"),
-            response.get("log"),
-            check_tx.get("log"),
-        ):
-            if isinstance(message, str) and _DUPLICATE_TX_RE.search(message):
-                return message
-        return None
-
-    @staticmethod
     def _registry_value(path: str, response: dict) -> dict | None:
         from xian_accounts.hybrid import AccountRecord
 
@@ -831,7 +796,7 @@ class XianAsync:
 
         result: dict[str, Any] = {
             "submitted": False,
-            "accepted": False,
+            "admission": "unknown",
             "finalized": False,
             "message": None,
             "tx_hash": None,
@@ -844,26 +809,45 @@ class XianAsync:
         }
 
         reservation.broadcast_started = True
+        return await self._submit_prepared_transaction(
+            prepared_tx, tx, result, wait if wait_for_tx else None
+        )
+
+    async def _submit_prepared_transaction(
+        self,
+        prepared_tx: tr.PreparedTransaction,
+        tx: dict[str, Any],
+        result: dict[str, Any],
+        wait: Callable[[str], Awaitable[TransactionReceipt]] | None,
+    ) -> TransactionSubmission:
+        mode = result["mode"]
         try:
             data, lost_response = await self._retry_broadcast(
                 lambda: self._broadcast_once(mode, prepared_tx)
             )
             result["response"] = data
-            self._apply_broadcast_outcome(result, data, mode, prepared_tx.tx_hash, tx)
-            if lost_response is not None and result["accepted"] is False:
+            outcome = tr.classify_broadcast_response(data, mode=mode)
+            result.update(
+                submitted=outcome.submitted,
+                admission=outcome.admission,
+                message=outcome.message,
+                tx_hash=outcome.tx_hash or (prepared_tx.tx_hash if outcome.submitted else None),
+            )
+            response = data.get("result")
+            if mode == "commit" and not outcome.duplicate and isinstance(response, dict):
+                self._apply_commit_outcome(result, response, tx, prepared_tx.tx_hash)
+            refused = not outcome.submitted or outcome.admission == "rejected"
+            if lost_response is not None and refused and not result["finalized"]:
                 # The refusal describes only the retry. The earlier attempt may have landed.
                 raise lost_response
         except TransportError as exc:
-            if not wait_for_tx:
+            if wait is None:
                 raise
             await self._recover_by_local_hash(result, exc, prepared_tx.tx_hash, wait)
             return TransactionSubmission.from_dict(result)
 
-        if wait_for_tx and self._awaits_receipt(result, data, mode):
-            result["receipt"] = await wait(result["tx_hash"])
-            result["finalized"] = True
-            if self._duplicate_tx_log(data) is not None:
-                result["accepted"] = True
+        if wait is not None and not refused and (mode != "commit" or outcome.duplicate):
+            result.update(receipt=await wait(result["tx_hash"]), finalized=True)
         return TransactionSubmission.from_dict(result)
 
     async def _automatic_chi(
@@ -913,7 +897,6 @@ class XianAsync:
             raise exc from recovery_exc
         result.update(
             submitted=True,
-            accepted=True,
             finalized=True,
             message="broadcast response unavailable; transaction finalized by local hash",
             tx_hash=local_tx_hash,
@@ -930,77 +913,43 @@ class XianAsync:
         }.get(mode, tr.broadcast_tx_wait_async)
         return await broadcaster(self.node_url, prepared_tx, session=self.session)
 
-    def _awaits_receipt(self, result: dict[str, Any], data: dict[str, Any], mode: str) -> bool:
-        """A receipt can settle duplicates and async/CheckTx admissions, not commits."""
-        if result["tx_hash"] is None:
-            return False
-        if self._duplicate_tx_log(data) is not None:
-            return True
-        return result["submitted"] and mode != "commit" and result["accepted"] is not False
-
-    def _apply_broadcast_outcome(
-        self,
-        result: dict[str, Any],
-        data: dict[str, Any],
-        mode: str,
-        local_tx_hash: str,
-        tx: dict[str, Any],
-    ) -> None:
-        duplicate_log = self._duplicate_tx_log(data)
-        if duplicate_log is not None:
-            # The node cache holds these exact bytes, which proves neither
-            # admission nor execution: report it unresolved unless a receipt
-            # for the local hash settles it.
-            result.update(submitted=True, accepted=None, message=duplicate_log)
-            result["tx_hash"] = data.get("result", {}).get("hash") or local_tx_hash
-            return
-        if "error" in data:
-            result["message"] = data["error"].get("data") or data["error"].get("message")
-            return
-
-        response = data.get("result", {})
-        result["submitted"] = True
-        result["tx_hash"] = response.get("hash") or local_tx_hash
-        self._apply_admission_outcome(result, response, mode, tx)
-
-    def _apply_admission_outcome(
-        self, result: dict[str, Any], response: dict[str, Any], mode: str, tx: dict[str, Any]
-    ) -> None:
-        if mode == "async":
-            result["accepted"] = None
-            return
-        check_tx = response.get("check_tx", {}) if mode == "commit" else response
-        admission_code = check_tx.get("code")
-        result["accepted"] = type(admission_code) is int and admission_code == 0
-        result["admission"] = _observed_admission(admission_code, check_tx.get("codespace"))
-        if not result["accepted"]:
-            result["message"] = check_tx.get("log") or "CheckTx failed"
-        elif mode == "commit":
-            self._apply_commit_outcome(result, response, tx)
-
     def _apply_commit_outcome(
-        self, result: dict[str, Any], response: dict[str, Any], tx: dict[str, Any]
+        self, result: dict[str, Any], response: dict[str, Any], tx: dict[str, Any], local_hash: str
     ) -> None:
-        tx_result = response.get("tx_result") or {}
+        raw_result = response.get("tx_result")
+        tx_result = raw_result if isinstance(raw_result, dict) else {}
+        code = tx_result.get("code")
         height = str(response.get("height", ""))
-        if type(tx_result.get("code")) is not int or not re.fullmatch(r"[0-9]*[1-9][0-9]*", height):
-            result["message"] = tx_result.get("log") or "Transaction was not finalized"
+        if (
+            type(code) is not int
+            or not 0 <= code <= 0xFFFF_FFFF
+            or not re.fullmatch(r"[0-9]*[1-9][0-9]*", height)
+        ):
+            if result["admission"] == "accepted":
+                result["message"] = tx_result.get("log") or "Transaction was not finalized"
             return
 
         execution = tr.decode_execution_data(
             tx_result.get("data"), vm_profile=self.config.vm_profile
         )
+        tx_hash = result["tx_hash"] or local_hash
         receipt = self._normalize_tx_lookup(
             {
                 "result": {
-                    "hash": result["tx_hash"],
+                    "hash": tx_hash,
                     "height": response["height"],
                     "tx": tx,
                     "tx_result": {**tx_result, "data": execution},
                 }
             }
         )
-        result.update(finalized=True, receipt=receipt, message=receipt.message)
+        result.update(
+            submitted=True,
+            finalized=True,
+            tx_hash=tx_hash,
+            receipt=receipt,
+            message=receipt.message,
+        )
 
     async def send(
         self,

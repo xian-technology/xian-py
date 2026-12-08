@@ -257,8 +257,8 @@ with Xian("http://127.0.0.1:26657", wallet=wallet) as client:
 
 `admission` reports the observed CheckTx response as `"accepted"`,
 `"rejected"`, or `"unknown"`. Async acknowledgments, duplicate notices,
-and RPC refusals leave admission unknown. `accepted` keeps its legacy
-submission semantics for existing callers.
+and RPC refusals leave admission unknown. A refusal before CheckTx sets
+`submitted=False`. A CheckTx rejection sets `admission="rejected"`.
 
 `finalized` indicates inclusion in a committed block, including failed execution.
 Read `receipt.success` for the execution outcome. The client gets the receipt
@@ -283,11 +283,9 @@ simulation's error text, instead of submitting a call whose simulation
 failed, which would fail on chain and pay its fee. xian-js uses the same rule.
 
 A "tx already exists in cache/mempool" response is reported as
-`submitted=True, accepted=None, admission="unknown"` under the local transaction hash, and the
-automatic nonce stays reserved until the network nonce advances: the node
-holds those bytes, but that proves neither admission nor execution. With
-`wait_for_tx=True`, a receipt for the hash sets `finalized` and the legacy
-`accepted` field. The observed admission stays unknown.
+`submitted=True, admission="unknown"`. It uses the local transaction hash
+when the RPC omits a usable hash. With `wait_for_tx=True`, a receipt for
+that hash sets `finalized` and reports execution while admission stays unknown.
 A sync/async broadcast the node refuses with a JSON-RPC error (for example
 "mempool is full" or "endpoint is closed while node is catching up", sent
 with HTTP 500) is reported as `submitted=False` and releases the automatic
@@ -297,6 +295,11 @@ reserved until the committed nonce reaches or passes it. Use the transaction
 hash to confirm the original call's outcome. If a retry returned a CheckTx
 rejection after an earlier response was lost, `admission` can report that
 rejection alongside a receipt confirming execution of the original attempt.
+
+When broadcasting signed bytes through the low-level RPC helpers, use
+`xian_py.transaction.classify_broadcast_response` to interpret a node's reply.
+For example, after a sync broadcast the classifier identifies CheckTx evidence,
+node refusals and cached duplicates without a receipt lookup.
 
 Deploy a contract from source:
 

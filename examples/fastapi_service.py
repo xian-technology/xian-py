@@ -163,7 +163,7 @@ async def submit_transfer(request: TransferRequest) -> dict[str, Any]:
     )
     return {
         "submitted": result.submitted,
-        "accepted": result.accepted,
+        "admission": result.admission,
         "finalized": result.finalized,
         "tx_hash": result.tx_hash,
         "receipt": normalize_wire_numbers(result.receipt.raw) if result.receipt else None,

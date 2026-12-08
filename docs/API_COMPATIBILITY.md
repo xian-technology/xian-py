@@ -51,12 +51,14 @@ Groth16 shielded output and receipt queries have been retired. Native XIAN
 private payments use the wallet’s MatRiCT+ prover and ordinary signed RPC
 submission.
 
-## Additive Surface
+## Transaction Submission
 
-- `TransactionSubmission.admission` captures the observed CheckTx outcome as
-  `"accepted"`, `"rejected"`, or `"unknown"`. Existing callers can keep using
-  `accepted`. Older serialized submissions without an admission field load as
-  `"unknown"`.
+Read `TransactionSubmission.admission` for the observed CheckTx outcome.
+Values are `"accepted"`, `"rejected"`, and `"unknown"`. Use `finalized` and
+`receipt.success` to verify committed execution. The former `accepted`
+boolean has been removed.
+
+## Additive Surface
 
 - `Wallet.from_mnemonic(mnemonic, account_index=0)` derives accounts with the
   canonical Xian mnemonic scheme shared with the browser and mobile wallets.

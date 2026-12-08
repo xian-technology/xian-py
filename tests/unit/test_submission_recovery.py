@@ -83,7 +83,6 @@ def test_refused_retry_preserves_the_original_lost_broadcast(refused, admission,
                     )
                     tx_hash = result.tx_hash
                     assert result.finalized and result.receipt.success
-                    assert result.accepted is True
                     assert result.admission == admission
                     assert lookup.await_args.args[1] == tx_hash
                 else:
@@ -303,5 +302,31 @@ def test_node_refusal_rpc_error_releases_the_automatic_nonce(refusal, mode, broa
                 assert first.submitted is False and first.message == refusal
                 retried = await client.send_tx("currency", "transfer", {}, chi=100, mode=mode)
                 assert retried.nonce == 7
+
+    asyncio.run(scenario())
+
+
+def test_commit_rpc_error_can_be_reconciled_by_local_hash():
+    async def scenario():
+        async with XianAsync("http://unused", chain_id="local") as client:
+            response = {"error": {"data": "timed out waiting for inclusion"}}
+            broadcast = AsyncMock(return_value=response)
+
+            async def find_receipt(_url, tx_hash, **kwargs):
+                return {"result": {"hash": tx_hash, "tx_result": {"code": 0}}}
+
+            with (
+                patch.object(tr, "get_nonce_async", AsyncMock(return_value=7)),
+                patch.object(tr, "broadcast_tx_commit_async", broadcast),
+                patch.object(
+                    tr, "wait_for_tx_async", AsyncMock(side_effect=find_receipt)
+                ) as lookup,
+            ):
+                result = await client.send_tx(
+                    "currency", "transfer", {}, chi=100, mode="commit", wait_for_tx=True
+                )
+                assert result.finalized and result.receipt.success
+                assert result.admission == "unknown"
+                assert lookup.await_args.args[1] == broadcast.await_args.args[1].tx_hash
 
     asyncio.run(scenario())
