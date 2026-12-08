@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 from xian_py._coercion import coerce_int as _coerce_int
+
+TransactionAdmission = Literal["accepted", "rejected", "unknown"]
 
 
 def _decode_json_mapping(value: Any) -> dict[str, Any] | None:
@@ -102,7 +104,7 @@ class TransactionReceipt:
 
 @dataclass(frozen=True)
 class TransactionSubmission:
-    """Finalized submissions have a committed block and a receipt with the execution outcome."""
+    """Admission records the observed CheckTx response. The receipt gives execution."""
 
     submitted: bool
     accepted: bool | None
@@ -115,11 +117,13 @@ class TransactionSubmission:
     message: Any
     response: dict[str, Any]
     receipt: TransactionReceipt | None
+    admission: TransactionAdmission = "unknown"
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "TransactionSubmission":
         raw_dict = dict(raw)
         receipt = raw_dict.get("receipt")
+        admission = raw_dict.get("admission")
         return cls(
             submitted=bool(raw_dict.get("submitted")),
             accepted=raw_dict.get("accepted"),
@@ -136,6 +140,7 @@ class TransactionSubmission:
             else TransactionReceipt.from_lookup(receipt)
             if isinstance(receipt, Mapping)
             else None,
+            admission=admission if admission in ("accepted", "rejected") else "unknown",
         )
 
 

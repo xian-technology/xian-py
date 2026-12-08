@@ -53,6 +53,11 @@ submission.
 
 ## Additive Surface
 
+- `TransactionSubmission.admission` captures the observed CheckTx outcome as
+  `"accepted"`, `"rejected"`, or `"unknown"`. Existing callers can keep using
+  `accepted`. Older serialized submissions without an admission field load as
+  `"unknown"`.
+
 - `Wallet.from_mnemonic(mnemonic, account_index=0)` derives accounts with the
   canonical Xian mnemonic scheme shared with the browser and mobile wallets.
   It is additive and does not change existing `Wallet` constructor behavior.

@@ -250,10 +250,15 @@ with Xian("http://127.0.0.1:26657", wallet=wallet) as client:
         mode="checktx",
         wait_for_tx=True,
     )
-    print(submission.tx_hash, submission.accepted, submission.finalized)
+    print(submission.tx_hash, submission.admission, submission.finalized)
     if submission.receipt:
         print(submission.receipt.success, submission.receipt.chi_used)
 ```
+
+`admission` reports the observed CheckTx response as `"accepted"`,
+`"rejected"`, or `"unknown"`. Async acknowledgments, duplicate notices,
+and RPC refusals leave admission unknown. `accepted` keeps its legacy
+submission semantics for existing callers.
 
 `finalized` indicates inclusion in a committed block, including failed execution.
 Read `receipt.success` for the execution outcome. The client gets the receipt
@@ -278,17 +283,20 @@ simulation's error text, instead of submitting a call whose simulation
 failed, which would fail on chain and pay its fee. xian-js uses the same rule.
 
 A "tx already exists in cache/mempool" response is reported as
-`submitted=True, accepted=None` under the local transaction hash, and the
+`submitted=True, accepted=None, admission="unknown"` under the local transaction hash, and the
 automatic nonce stays reserved until the network nonce advances: the node
 holds those bytes, but that proves neither admission nor execution. With
-`wait_for_tx=True`, a receipt for the hash marks it accepted and finalized.
+`wait_for_tx=True`, a receipt for the hash sets `finalized` and the legacy
+`accepted` field. The observed admission stays unknown.
 A sync/async broadcast the node refuses with a JSON-RPC error (for example
 "mempool is full" or "endpoint is closed while node is catching up", sent
 with HTTP 500) is reported as `submitted=False` and releases the automatic
 nonce. The client keeps earlier admitted nonces allocated when it refreshes
 after a refusal. A lost response or commit broadcast error keeps the nonce
 reserved until the committed nonce reaches or passes it. Use the transaction
-hash to confirm the original call's outcome.
+hash to confirm the original call's outcome. If a retry returned a CheckTx
+rejection after an earlier response was lost, `admission` can report that
+rejection alongside a receipt confirming execution of the original attempt.
 
 Deploy a contract from source:
 

@@ -47,6 +47,7 @@ from xian_py.models import (
     TokenBalancePage,
     TokenContract,
     TokenContractPage,
+    TransactionAdmission,
     TransactionReceipt,
     TransactionSubmission,
 )
@@ -132,6 +133,7 @@ __all__ = [
     "TokenBalancePage",
     "TokenContract",
     "TokenContractPage",
+    "TransactionAdmission",
     "TransactionError",
     "TransactionReceipt",
     "TransactionSubmission",

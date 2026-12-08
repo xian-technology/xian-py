@@ -858,7 +858,16 @@ def test_xian_async_send_tx_retries_transport_errors_with_same_nonce() -> None:
     assert broadcast_tx_wait_async.await_count == 2
 
 
-def test_xian_async_send_tx_can_wait_for_finalized_receipt() -> None:
+@pytest.mark.parametrize(
+    ("mode", "broadcaster", "accepted", "admission"),
+    [
+        ("checktx", "broadcast_tx_wait_async", True, "accepted"),
+        ("async", "broadcast_tx_nowait_async", None, "unknown"),
+    ],
+)
+def test_xian_async_send_tx_can_wait_for_finalized_receipt(
+    mode, broadcaster, accepted, admission
+) -> None:
     wallet = Wallet()
     client = XianAsync("http://node", chain_id="xian-local-1", wallet=wallet)
 
@@ -869,6 +878,7 @@ def test_xian_async_send_tx_can_wait_for_finalized_receipt() -> None:
                 "transfer",
                 {"amount": 1, "to": wallet.public_key},
                 chi=100,
+                mode=mode,
                 wait_for_tx=True,
                 timeout_seconds=1.0,
                 poll_interval_seconds=0.0,
@@ -883,7 +893,7 @@ def test_xian_async_send_tx_can_wait_for_finalized_receipt() -> None:
     ):
         with patch.object(
             tr,
-            "broadcast_tx_wait_async",
+            broadcaster,
             AsyncMock(return_value={"result": {"code": 0, "hash": "abc123"}}),
         ):
             with patch.object(
@@ -900,7 +910,8 @@ def test_xian_async_send_tx_can_wait_for_finalized_receipt() -> None:
             ):
                 result = asyncio.run(run_send())
 
-    assert result.accepted is True
+    assert result.accepted is accepted
+    assert result.admission == admission
     assert result.submitted is True
     assert result.finalized is True
     assert result.receipt is not None
@@ -990,6 +1001,7 @@ def test_xian_async_send_tx_recovers_receipt_after_broadcast_timeout() -> None:
     assert result.accepted is True
     assert result.finalized is True
     assert result.tx_hash == local_hash
+    assert result.admission == "unknown"
     assert result.receipt is not None
     assert "broadcast response unavailable" in str(result.message)
 
@@ -1112,6 +1124,7 @@ def test_xian_async_send_tx_confirms_duplicate_cache_checktx_only_by_receipt() -
     assert result.accepted is True
     assert result.finalized is True
     assert result.message == "tx already exists in cache"
+    assert result.admission == "unknown"
 
 
 def test_xian_async_send_tx_reports_duplicate_cache_rpc_error_as_unresolved() -> None:
@@ -3807,6 +3820,7 @@ def test_xian_async_duplicate_tx_quarantines_the_automatic_nonce(
             result = asyncio.run(run())
 
     assert (result.submitted, result.accepted, result.finalized) == (True, None, False)
+    assert result.admission == "unknown"
     assert result.tx_hash is not None
     assert "already exists" in result.message
 
@@ -3907,6 +3921,7 @@ def test_xian_async_commit_receipt_decodes_execution_data() -> None:
         result = asyncio.run(run())
 
     assert result.finalized
+    assert result.admission == "accepted"
     assert result.receipt is not None
     assert not result.receipt.success
     assert result.receipt.execution == execution
@@ -3928,24 +3943,34 @@ def _send_checktx(client: XianAsync, broadcast: AsyncMock, **kwargs) -> Transact
 
 
 @pytest.mark.parametrize(
-    ("response", "accepted", "message"),
+    ("response", "accepted", "admission", "message"),
     [
-        ({"hash": "abc123", "code": 0}, True, None),
-        ({"hash": "abc123", "code": 5, "log": "insufficient chi"}, False, "insufficient chi"),
-        ({"hash": "abc123", "code": 5}, False, "CheckTx failed"),
-        ({"hash": "abc123"}, False, "CheckTx failed"),
+        ({"code": 0}, True, "accepted", None),
+        ({"code": 5, "log": "insufficient chi"}, False, "rejected", "insufficient chi"),
+        ({"code": 0xFFFF_FFFF}, False, "rejected", "CheckTx failed"),
+        ({"code": "0"}, False, "unknown", "CheckTx failed"),
+        ({"code": True}, False, "unknown", "CheckTx failed"),
+        ({"code": 1.5}, False, "unknown", "CheckTx failed"),
+        ({"code": -1}, False, "unknown", "CheckTx failed"),
+        ({"code": 0x1_0000_0000}, False, "unknown", "CheckTx failed"),
+        ({}, False, "unknown", "CheckTx failed"),
+        ({"code": 1, "codespace": "mempool"}, False, "unknown", "CheckTx failed"),
     ],
 )
 def test_xian_async_send_tx_checktx_mode_reports_admission_and_rejection_log(
-    response, accepted, message
+    response, accepted, admission, message
 ) -> None:
     client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
 
     result = _send_checktx(
-        client, AsyncMock(return_value={"result": response}), mode="checktx", wait_for_tx=False
+        client,
+        AsyncMock(return_value={"result": {"hash": "abc123", **response}}),
+        mode="checktx",
+        wait_for_tx=False,
     )
 
     assert (result.submitted, result.accepted, result.finalized) == (True, accepted, False)
+    assert result.admission == admission
     assert result.tx_hash == "abc123"
     assert result.message == message
 
@@ -3967,6 +3992,7 @@ def test_xian_async_send_tx_reports_rpc_error_without_waiting_for_a_receipt(erro
 
     wait_for_tx.assert_not_awaited()
     assert (result.submitted, result.accepted, result.finalized) == (False, False, False)
+    assert result.admission == "unknown"
     assert result.tx_hash is None
     assert result.message == message
 

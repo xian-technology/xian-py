@@ -54,14 +54,14 @@ def test_uncertain_submission_quarantines_nonce_and_exposes_identity():
 
 
 @pytest.mark.parametrize(
-    "refused",
+    ("refused", "admission"),
     [
-        {"error": {"data": "endpoint is closed while node is catching up"}},
-        {"result": {"code": 1, "log": "CheckTx refused the retry"}},
+        ({"error": {"data": "endpoint is closed while node is catching up"}}, "unknown"),
+        ({"result": {"code": 1, "log": "CheckTx refused the retry"}}, "rejected"),
     ],
 )
 @pytest.mark.parametrize("wait_for_tx", [False, True])
-def test_refused_retry_preserves_the_original_lost_broadcast(refused, wait_for_tx):
+def test_refused_retry_preserves_the_original_lost_broadcast(refused, admission, wait_for_tx):
     async def scenario():
         config = XianClientConfig(retry=RetryPolicy(max_attempts=2, initial_delay_seconds=0))
         async with XianAsync("http://unused", chain_id="local", config=config) as client:
@@ -83,6 +83,8 @@ def test_refused_retry_preserves_the_original_lost_broadcast(refused, wait_for_t
                     )
                     tx_hash = result.tx_hash
                     assert result.finalized and result.receipt.success
+                    assert result.accepted is True
+                    assert result.admission == admission
                     assert lookup.await_args.args[1] == tx_hash
                 else:
                     with pytest.raises(TransportError, match="lost response") as lost:
