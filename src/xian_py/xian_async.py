@@ -56,6 +56,7 @@ from xian_py.models import (
     StateEntry,
     TokenBalancePage,
     TokenContractPage,
+    TransactionAdmission,
     TransactionReceipt,
     TransactionSubmission,
 )
@@ -98,6 +99,13 @@ def _refused_by_node(result: TransactionSubmission) -> bool:
     if code is not None:
         return code != 0
     return "error" in result.response and result.mode != "commit"
+
+
+def _observed_admission(code: object, codespace: object) -> TransactionAdmission:
+    # Malachite can wrap a node-level mempool refusal in this response shape.
+    if type(code) is not int or not 0 <= code <= 0xFFFF_FFFF or codespace == "mempool":
+        return "unknown"
+    return "accepted" if code == 0 else "rejected"
 
 
 def _settle_nonce_reservation(
@@ -964,6 +972,7 @@ class XianAsync:
         check_tx = response.get("check_tx", {}) if mode == "commit" else response
         admission_code = check_tx.get("code")
         result["accepted"] = type(admission_code) is int and admission_code == 0
+        result["admission"] = _observed_admission(admission_code, check_tx.get("codespace"))
         if not result["accepted"]:
             result["message"] = check_tx.get("log") or "CheckTx failed"
         elif mode == "commit":
