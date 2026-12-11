@@ -131,7 +131,7 @@ def _compact_parts(document):
 
 @dataclass(frozen=True, slots=True)
 class PreparedTransaction:
-    """Immutable JSON and exact CometBFT transaction bytes derived from it."""
+    """Immutable JSON and exact submitted transaction bytes derived from it."""
 
     json_bytes: bytes
     submitted_bytes: bytes = field(init=False)
@@ -166,7 +166,7 @@ class PreparedTransaction:
 
     @property
     def rpc_hex(self) -> str:
-        """Return the RPC value whose ASCII bytes CometBFT stores and hashes."""
+        """Return the hex value for the node's URI-compatible transaction RPC."""
         if self.submitted_bytes.startswith(COMPACT_TAG):
             return self.submitted_bytes.hex()
         return self.submitted_bytes.decode("ascii")
@@ -175,7 +175,7 @@ class PreparedTransaction:
 def prepare_transaction(
     tx: PreparedTransaction | dict[str, Any] | str | bytes | bytearray | memoryview,
 ) -> PreparedTransaction:
-    """Prepare the exact JSON, submitted bytes, and CometBFT transaction hash."""
+    """Prepare the exact JSON, submitted bytes, and node transaction hash."""
     if isinstance(tx, PreparedTransaction):
         return tx
     if isinstance(tx, dict):
@@ -529,7 +529,7 @@ async def _post_transaction(
     HTTP 500 and a JSON-RPC error body: that body is the node's answer.
     """
     prepared_tx = prepare_transaction(tx)
-    if prepared_tx.submitted_bytes.startswith(COMPACT_TAG):
+    try:
         return await request_json_async(
             "POST",
             f"{node_url.rstrip('/')}/",
@@ -542,13 +542,6 @@ async def _post_transaction(
                     "params": {"tx": b64encode(prepared_tx.submitted_bytes).decode("ascii")},
                 }
             },
-        )
-    try:
-        return await request_json_async(
-            "POST",
-            f"{node_url}/{endpoint}",
-            session=session,
-            request_kwargs={"data": {"tx": f'"{prepared_tx.rpc_hex}"'}},
         )
     except XianException:
         raise

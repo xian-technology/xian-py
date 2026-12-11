@@ -378,14 +378,14 @@ def test_format_dictionary_rejects_non_string_keys() -> None:
 
 
 @pytest.mark.parametrize(
-    ("broadcast_fn", "path"),
+    ("broadcast_fn", "method"),
     [
-        (broadcast_tx_wait_async, "/broadcast_tx_sync"),
-        (broadcast_tx_nowait_async, "/broadcast_tx_async"),
-        (broadcast_tx_commit_async, "/broadcast_tx_commit"),
+        (broadcast_tx_wait_async, "broadcast_tx_sync"),
+        (broadcast_tx_nowait_async, "broadcast_tx_async"),
+        (broadcast_tx_commit_async, "broadcast_tx_commit"),
     ],
 )
-def test_broadcast_tx_async_posts_tx_in_request_body(broadcast_fn, path: str) -> None:
+def test_broadcast_tx_async_posts_tx_in_request_body(broadcast_fn, method: str) -> None:
     fake_session = _FakeClientSession(
         post_responses=[_FakeResponse({"result": {"hash": "abc123"}})]
     )
@@ -406,8 +406,17 @@ def test_broadcast_tx_async_posts_tx_in_request_body(broadcast_fn, path: str) ->
     with patch("xian_py.transaction.aiohttp.ClientSession", return_value=fake_session):
         asyncio.run(broadcast_fn("http://node", tx))
 
-    assert fake_session.calls == [("post", f"http://node{path}")]
-    assert fake_session.call_kwargs == [{"data": {"tx": f'"{canonical_json(tx).encode().hex()}"'}}]
+    assert fake_session.calls == [("post", "http://node/")]
+    assert fake_session.call_kwargs == [
+        {
+            "json": {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": method,
+                "params": {"tx": _b64(canonical_json(tx).encode().hex())},
+            }
+        }
+    ]
 
 
 def test_prepare_transaction_preserves_json_and_matches_submitted_byte_hash() -> None:
@@ -434,15 +443,15 @@ def test_prepare_transaction_preserves_json_and_matches_submitted_byte_hash() ->
 
 
 @pytest.mark.parametrize(
-    ("broadcast_fn", "path"),
+    ("broadcast_fn", "method"),
     [
-        (broadcast_tx_wait_async, "/broadcast_tx_sync"),
-        (broadcast_tx_nowait_async, "/broadcast_tx_async"),
-        (broadcast_tx_commit_async, "/broadcast_tx_commit"),
+        (broadcast_tx_wait_async, "broadcast_tx_sync"),
+        (broadcast_tx_nowait_async, "broadcast_tx_async"),
+        (broadcast_tx_commit_async, "broadcast_tx_commit"),
     ],
 )
 def test_broadcast_prepared_transaction_posts_exact_submitted_bytes(
-    broadcast_fn, path: str
+    broadcast_fn, method: str
 ) -> None:
     fake_session = _FakeClientSession(
         post_responses=[_FakeResponse({"result": {"hash": "abc123"}})]
@@ -454,8 +463,17 @@ def test_broadcast_prepared_transaction_posts_exact_submitted_bytes(
         asyncio.run(broadcast_fn("http://node", prepared_tx))
 
     assert isinstance(prepared_tx, PreparedTransaction)
-    assert fake_session.calls == [("post", f"http://node{path}")]
-    assert fake_session.call_kwargs == [{"data": {"tx": f'"{raw_tx.hex()}"'}}]
+    assert fake_session.calls == [("post", "http://node/")]
+    assert fake_session.call_kwargs == [
+        {
+            "json": {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": method,
+                "params": {"tx": _b64(raw_tx.hex())},
+            }
+        }
+    ]
     assert prepared_tx.submitted_bytes == raw_tx.hex().encode("ascii")
     assert prepared_tx.tx_hash == hashlib.sha256(prepared_tx.submitted_bytes).hexdigest().upper()
 

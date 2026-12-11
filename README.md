@@ -2,9 +2,9 @@
 
 `xian-py` is the Python SDK for talking to Xian nodes from applications,
 workers, automation jobs, and operator tooling. It exposes a clean
-sync / async client surface over node RPCs, indexed BDS queries, and the
-CometBFT websocket, plus reusable projector primitives for building local
-read models.
+sync / async client surface over the Malachite node's CometBFT-compatible RPC
+and WebSocket, indexed BDS queries, and reusable projector primitives for
+building local read models.
 
 The published PyPI package is `xian-tech-py`. The import package remains
 `xian_py`.
@@ -17,7 +17,7 @@ flowchart LR
   App --> Async["XianAsync client"]
   Sync --> RPC["Node RPC"]
   Async --> RPC
-  Async --> WS["CometBFT websocket"]
+  Async --> WS["Node WebSocket RPC"]
   Sync --> BDS["Indexed BDS APIs"]
   Async --> BDS
   BDS --> Projector["EventProjector and cursors"]
@@ -148,7 +148,8 @@ A new native active backup carries policy version 2. Ordinary v2 spends submit
 the binary `XIAN\x01` tag, a 3,401-byte signature frame, and canonical V2 JSON
 payload. Migration-network spends and all account transitions use the
 ASCII-hex envelope. `prepare_transaction(signed).submitted_bytes` and
-`.tx_hash` report the exact CometBFT bytes and hash. Persist `.json_bytes`
+`.tx_hash` report the exact submitted bytes and hash. Both envelope formats
+use the node's JSON-RPC endpoint. Persist `.json_bytes`
 for exact replay. For offline use with an older unmarked active-role backup,
 supply the trusted `policy_version=1` or `2` to the signer or loader. The
 online client queries the committed policy for unmarked credentials. Admission
@@ -494,7 +495,7 @@ with Xian("http://127.0.0.1:26657", config=config) as client:
   finality behavior.
 - **Plumbing, not policy.** Read models and projector loops belong in
   application code. The SDK owns the repetitive plumbing (websocket delivery,
-  catch-up cursors, raw CometBFT decoding, typed event conversion).
+  catch-up cursors, raw RPC decoding, typed event conversion).
 - **Reference apps live alongside, not inside, the wheel.** Examples
   demonstrate how to integrate Xian into Python systems but are not part of
   the published package.
