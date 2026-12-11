@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import inspect
 import json
 from datetime import datetime, timezone
@@ -2652,6 +2653,75 @@ def test_xian_async_get_block_by_hash_falls_back_to_live_rpc_when_index_is_missi
     assert block == live_block
     indexed_query.assert_awaited_once_with("/block_by_hash/BLOCK-12")
     live_query.assert_awaited_once_with("BLOCK-12")
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_xian_async_get_block_by_hash_checks_the_returned_identity(live) -> None:
+    requested = "AB" * 32
+    unrelated = "CD" * 32
+    wrong_indexed_block = {"height": 12, "block_hash": unrelated}
+    wrong_live_block = {
+        "result": {
+            "block_id": {"hash": unrelated},
+            "block": {"header": {"height": "12"}, "data": {"txs": []}},
+        }
+    }
+    client = XianAsync(
+        "http://node", session=_FakeSession(get_responses=[_FakeResponse(wrong_live_block)])
+    )
+    indexed = (
+        AsyncMock(side_effect=AbciError("Unknown query path: block_by_hash"))
+        if live
+        else AsyncMock(return_value=wrong_indexed_block)
+    )
+    with patch.object(client, "_abci_query_value", indexed):
+        with pytest.raises(RpcError, match="different block hash"):
+            asyncio.run(client.get_block_by_hash(requested))
+
+
+def test_well_formed_non_object_broadcast_preserves_submission_identity() -> None:
+    calls = _FakeSession(post_responses=[_FakeResponse([])])
+    config = XianClientConfig(retry=RetryPolicy(max_attempts=1))
+    client = XianAsync("http://node", chain_id="local", config=config, session=calls)
+    with pytest.raises(TransportError, match="JSON object") as failure:
+        asyncio.run(client.send_tx("currency", "transfer", {}, chi=100, nonce=0))
+
+    assert failure.value.details["nonce"] == 0
+    submitted = calls.post_calls[0][1]["json"]["params"]["tx"]
+    assert (
+        failure.value.details["tx_hash"]
+        == hashlib.sha256(base64.b64decode(submitted)).hexdigest().upper()
+    )
+
+
+def test_native_block_hash_lookup_explains_when_bds_is_required() -> None:
+    unavailable = {
+        "error": {"code": -32601, "message": "Method not found", "data": "block_by_hash"}
+    }
+    client = XianAsync(
+        "http://node", session=_FakeSession(get_responses=[_FakeResponse(unavailable)])
+    )
+    with patch.object(
+        client,
+        "_abci_query_value",
+        AsyncMock(side_effect=AbciError("Unknown query path: block_by_hash")),
+    ):
+        with pytest.raises(RpcError, match="requires BDS"):
+            asyncio.run(client.get_block_by_hash("AB" * 32))
+
+
+def test_indexed_block_hash_lookup_uses_the_node_hash_format() -> None:
+    expected_hash = "AB" * 32
+    client = XianAsync("http://node")
+    query = AsyncMock(return_value={"height": 12, "block_hash": expected_hash})
+
+    with patch.object(client, "_abci_query_value", query):
+        assert (
+            asyncio.run(client.get_block_by_hash("0x" + expected_hash.lower())).block_hash
+            == expected_hash
+        )
+
+    query.assert_awaited_once_with(f"/block_by_hash/{expected_hash}")
 
 
 def test_xian_async_watch_events_uses_after_id_cursor() -> None:

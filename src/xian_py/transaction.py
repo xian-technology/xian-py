@@ -253,7 +253,10 @@ async def request_json_async(
         async with request_context as response:
             if raise_for_status and hasattr(response, "raise_for_status"):
                 response.raise_for_status()
-            return await response.json()
+            payload = await response.json()
+            if not isinstance(payload, dict):
+                raise TransportError("Expected a JSON object in the RPC response")
+            return payload
     except XianException:
         raise
     except Exception as exc:

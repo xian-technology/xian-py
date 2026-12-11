@@ -1255,17 +1255,28 @@ class XianAsync:
         return IndexedBlock.from_dict(payload)
 
     async def get_block_by_hash(self, block_hash: str) -> IndexedBlock | None:
+        normalized_hash = block_hash.upper().removeprefix("0X")
         try:
-            payload = await self._abci_query_value(f"/block_by_hash/{block_hash}")
+            payload = await self._abci_query_value(f"/block_by_hash/{normalized_hash}")
         except AbciError as exc:
-            if self._is_unknown_query_path_error(exc):
-                return await self._get_live_block_by_hash(block_hash)
-            raise
-        if payload is None:
-            return None
-        if not isinstance(payload, dict):
-            raise XianException("Unexpected block payload")
-        return IndexedBlock.from_dict(payload)
+            if not self._is_unknown_query_path_error(exc):
+                raise
+            block = await self._get_live_block_by_hash(normalized_hash)
+        else:
+            if payload is None:
+                return None
+            if not isinstance(payload, dict):
+                raise XianException("Unexpected block payload")
+            block = IndexedBlock.from_dict(payload)
+        if block is not None and (
+            not isinstance(block.block_hash, str)
+            or block.block_hash.upper().removeprefix("0X") != normalized_hash
+        ):
+            raise RpcError(
+                "Node returned a different block hash than requested",
+                details={"requested_hash": block_hash, "returned_hash": block.block_hash},
+            )
+        return block
 
     async def get_indexed_tx(self, tx_hash: str) -> IndexedTransaction | None:
         payload = await self._abci_query_value(f"/tx/{tx_hash}")
@@ -1562,17 +1573,23 @@ class XianAsync:
         return block
 
     async def _get_live_block_by_hash(self, block_hash: str) -> IndexedBlock | None:
-        normalized_hash = block_hash if block_hash.startswith("0x") else f"0x{block_hash}"
         payload = await self._retry_read(
             lambda: tr.request_json_async(
                 "GET",
-                f"{self.node_url}/block_by_hash?hash={normalized_hash}",
+                f"{self.node_url}/block_by_hash?hash=0x{block_hash}",
                 session=self.session,
-                raise_for_status=True,
             )
         )
-        if not isinstance(payload, dict):
-            raise XianException("Unexpected live block payload")
+        error = payload.get("error")
+        if isinstance(error, dict):
+            if error.get("code") == -32601:
+                raise RpcError(
+                    "Block lookup by hash requires BDS on this node. Use block lookup by height.",
+                    details=error,
+                )
+            raise RpcError(
+                error.get("data") or error.get("message") or "Block lookup failed", details=error
+            )
 
         return self._indexed_block_from_live_payload(payload)
 
