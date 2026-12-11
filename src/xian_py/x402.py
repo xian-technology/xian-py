@@ -723,7 +723,7 @@ class XianX402PaymentExpectation:
                 requirement = XianX402PaymentRequirement.from_payment_required(
                     payment_required, selected_index=index
                 )
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             if self.accepts(requirement):
                 return requirement
