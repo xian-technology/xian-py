@@ -8,6 +8,8 @@ that is in no committed block (rpc/core/tx.go).
 """
 
 import asyncio
+import json
+from base64 import b64encode
 from urllib.parse import urlsplit
 
 import pytest
@@ -150,3 +152,47 @@ def test_a_tx_lookup_error_without_data_reports_its_message() -> None:
 
     with pytest.raises(RpcError, match="^Internal error$"):
         _run(lookup)
+
+
+@pytest.mark.parametrize(
+    ("hash_value", "height", "tx_result"),
+    [(UNKNOWN_HASH, "17", {}), (UNKNOWN_HASH, "0", {"code": 0}), ("CDEF", "17", {"code": 0})],
+)
+def test_indexed_lookup_requires_receipt_evidence(hash_value, height, tx_result) -> None:
+    tx = b64encode(json.dumps({"payload": {}}).encode().hex().encode()).decode()
+    result = {
+        "hash": hash_value,
+        "height": height,
+        "tx": tx,
+        "tx_result": {"data": None, **tx_result},
+    }
+    session = _node(**{"/tx": (200, {"result": result})})
+
+    async def lookup():
+        client = XianAsync("http://node", chain_id=CHAIN_ID, session=session)
+        return await client.get_tx(UNKNOWN_HASH)
+
+    with pytest.raises(RpcError):
+        _run(lookup)
+
+
+@pytest.mark.parametrize("application_data", [{}, {"data": ""}])
+def test_indexed_lookup_reports_execution_failure_without_application_data(
+    application_data,
+) -> None:
+    tx = b64encode(json.dumps({"payload": {}}).encode().hex().encode()).decode()
+    result = {
+        "hash": UNKNOWN_HASH,
+        "height": "17",
+        "tx": tx,
+        "tx_result": {"code": 1, "log": "execution failed", **application_data},
+    }
+    session = _node(**{"/tx": (200, {"result": result})})
+
+    async def lookup():
+        client = XianAsync("http://node", chain_id=CHAIN_ID, session=session)
+        return await client.get_tx(UNKNOWN_HASH)
+
+    receipt = _run(lookup)
+    assert receipt.success is False
+    assert receipt.message == "execution failed"

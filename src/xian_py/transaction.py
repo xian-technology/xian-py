@@ -50,6 +50,16 @@ def _rpc_object(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _is_result_code(code: Any) -> bool:
+    return type(code) is int and 0 <= code <= 0xFFFF_FFFF
+
+
+def has_execution_outcome(height: Any, tx_result: dict[str, Any]) -> bool:
+    return _is_result_code(tx_result.get("code")) and bool(
+        re.fullmatch(r"[0-9]*[1-9][0-9]*", str(height))
+    )
+
+
 def _duplicate_tx_log(
     error: dict[str, Any], result: dict[str, Any], check_tx: dict[str, Any]
 ) -> str | None:
@@ -67,7 +77,7 @@ def _duplicate_tx_log(
 def _classify_check_tx(check_tx: dict[str, Any], tx_hash: str | None) -> BroadcastOutcome:
     code = check_tx.get("code")
     log = check_tx.get("log")
-    if type(code) is not int or not 0 <= code <= 0xFFFF_FFFF:
+    if not _is_result_code(code):
         return BroadcastOutcome(True, "unknown", log or "CheckTx outcome unavailable", tx_hash)
     if check_tx.get("codespace") == "mempool":
         # Malachite wraps node-level refusals in a CheckTx-shaped response.
@@ -359,14 +369,22 @@ async def get_tx_async(
     except Exception as e:
         raise XianException(e) from e
 
-    if decode and "result" in data:
-        decoded = decode_dict(data["result"]["tx"], vm_profile=vm_profile)
-        data["result"]["tx"] = decoded
+    if not decode or "error" in data:
+        return data
 
-        if data["result"]["tx_result"]["data"] is not None:
-            decoded = decode_str(data["result"]["tx_result"]["data"])
-            data["result"]["tx_result"]["data"] = _load_contract_json(decoded, vm_profile)
-
+    result = _rpc_object(data.get("result"))
+    tx_result = _rpc_object(result.get("tx_result"))
+    result_hash = result.get("hash")
+    if (
+        not isinstance(result_hash, str)
+        or result_hash.upper() != tx_hash.upper()
+        or not has_execution_outcome(result.get("height"), tx_result)
+    ):
+        raise RpcError("Invalid indexed transaction receipt", details={"tx_hash": tx_hash})
+    if result.get("tx") is not None:
+        result["tx"] = decode_dict(result["tx"], vm_profile=vm_profile)
+    if tx_result.get("data") not in (None, ""):
+        tx_result["data"] = decode_execution_data(tx_result["data"], vm_profile=vm_profile)
     return data
 
 
@@ -654,8 +672,8 @@ async def _lookup_tx_in_recent_blocks_async(
                     },
                 )
             tx_result = dict(txs_results[index])
-            if "code" not in tx_result:
-                raise RpcError("Transaction execution result is missing its status code")
+            if not _is_result_code(tx_result.get("code")):
+                raise RpcError("Transaction execution result has no valid status code")
             tx_result["data"] = decode_execution_data(tx_result.get("data"), vm_profile=vm_profile)
             return {
                 "result": {
@@ -729,26 +747,30 @@ async def wait_for_tx_async(
                     )
                 except TransportError as exc:
                     last_error = str(exc)
+                    await sleep(poll_interval_seconds)
+                    continue
+                except RpcError as exc:
+                    last_error = str(exc)
                 else:
                     if "error" not in data:
                         return data
 
                     last_error = data["error"].get("data") or data["error"].get("message")
-                    try:
-                        fallback, last_scanned_height = await _scan_for_tx_async(
-                            node_url,
-                            tx_hash,
-                            last_scanned_height=last_scanned_height,
-                            vm_profile=vm_profile,
-                            session=session,
-                        )
-                    except (TransportError, RpcError) as exc:
-                        # The block or its execution results may become available
-                        # on the next poll. Leave the scan cursor in place.
-                        last_error = str(exc)
-                    else:
-                        if fallback is not None:
-                            return fallback
+                try:
+                    fallback, last_scanned_height = await _scan_for_tx_async(
+                        node_url,
+                        tx_hash,
+                        last_scanned_height=last_scanned_height,
+                        vm_profile=vm_profile,
+                        session=session,
+                    )
+                except (TransportError, RpcError) as exc:
+                    # The block or its execution results may become available
+                    # on the next poll. Leave the scan cursor in place.
+                    last_error = str(exc)
+                else:
+                    if fallback is not None:
+                        return fallback
 
                 await sleep(poll_interval_seconds)
     except TimeoutError as exc:
