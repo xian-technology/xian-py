@@ -476,6 +476,8 @@ def test_wait_for_tx_async_returns_decoded_transaction_once_found() -> None:
             _FakeResponse(
                 {
                     "result": {
+                        "hash": "ABC123",
+                        "height": "17",
                         "tx": _b64(
                             json.dumps(
                                 {
@@ -489,6 +491,7 @@ def test_wait_for_tx_async_returns_decoded_transaction_once_found() -> None:
                             .hex()
                         ),
                         "tx_result": {
+                            "code": 0,
                             "data": _b64(json.dumps({"status": 0, "result": "ok"})),
                         },
                     }
@@ -577,10 +580,11 @@ def test_wait_for_tx_deadline_bounds_lookup_and_poll_sleep(slow_lookup: bool) ->
 
 
 @pytest.mark.parametrize(
-    ("latest_height", "earliest_height", "first_scan_height"), [(5, 1, 1), (10, 1, 3), (10, 9, 9)]
+    ("latest_height", "earliest_height", "first_scan_height", "incomplete_index"),
+    [(5, 1, 1, False), (10, 1, 3, False), (10, 9, 9, True)],
 )
 def test_wait_for_tx_async_falls_back_to_recent_block_scan(
-    latest_height: int, earliest_height: int, first_scan_height: int
+    latest_height: int, earliest_height: int, first_scan_height: int, incomplete_index: bool
 ) -> None:
     tx_payload = {
         "payload": {
@@ -595,7 +599,11 @@ def test_wait_for_tx_async_falls_back_to_recent_block_scan(
 
     fake_session = _FakeClientSession(
         get_responses=[
-            _FakeResponse({"error": {"message": "not found", "data": "missing"}}),
+            _FakeResponse(
+                {"result": {"hash": tx_hash}}
+                if incomplete_index
+                else {"error": {"message": "not found", "data": "missing"}}
+            ),
             _FakeResponse(
                 {
                     "result": {

@@ -8,7 +8,7 @@ import pytest
 from xian_py import NonceReservationError, XianAsync
 from xian_py import transaction as tr
 from xian_py.config import RetryPolicy, XianClientConfig
-from xian_py.exception import RpcError, TransportError
+from xian_py.exception import RpcError, TransportError, TxTimeoutError
 
 
 def test_prebroadcast_failure_releases_nonce():
@@ -49,6 +49,28 @@ def test_uncertain_submission_quarantines_nonce_and_exposes_identity():
                 with pytest.raises(NonceReservationError):
                     await client.refresh_nonce()
                 assert broadcast.await_count == 1
+
+    asyncio.run(scenario())
+
+
+def test_receipt_timeout_exposes_prepared_identity_for_an_explicit_nonce():
+    async def scenario():
+        async with XianAsync("http://unused", chain_id="local") as client:
+            broadcast = AsyncMock(return_value={"result": {"code": 0}})
+            with (
+                patch.object(tr, "broadcast_tx_wait_async", broadcast),
+                patch.object(
+                    tr, "wait_for_tx_async", AsyncMock(side_effect=TxTimeoutError("deadline"))
+                ),
+                pytest.raises(TxTimeoutError) as timeout,
+            ):
+                await client.send_tx(
+                    "currency", "transfer", {}, chi=100, nonce=42, wait_for_tx=True
+                )
+            assert timeout.value.details == {
+                "nonce": 42,
+                "tx_hash": broadcast.await_args.args[1].tx_hash,
+            }
 
     asyncio.run(scenario())
 

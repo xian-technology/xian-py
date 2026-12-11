@@ -104,7 +104,7 @@ def _failure_message(execution: Any, tx_result: dict[str, Any]) -> Any:
     raw execution data, or the node's log."""
     if isinstance(execution, dict):
         return execution.get("result") or execution.get("error") or execution
-    if execution is not None:
+    if execution not in (None, ""):
         return execution
     return tx_result.get("log") or "Transaction failed"
 
@@ -721,12 +721,10 @@ class XianAsync:
                     poll_interval_seconds=poll_interval_seconds,
                     _reservation=reservation,
                 )
-            except BaseException as exc:
+            except BaseException:
                 if reservation.nonce is not None:
                     if reservation.broadcast_started:
                         state.quarantine(reservation)
-                        if isinstance(exc, XianException):
-                            exc.details.update(nonce=reservation.nonce, tx_hash=reservation.tx_hash)
                     else:
                         state.release(reservation)
                 raise
@@ -809,9 +807,13 @@ class XianAsync:
         }
 
         reservation.broadcast_started = True
-        return await self._submit_prepared_transaction(
-            prepared_tx, tx, result, wait if wait_for_tx else None
-        )
+        try:
+            return await self._submit_prepared_transaction(
+                prepared_tx, tx, result, wait if wait_for_tx else None
+            )
+        except XianException as exc:
+            exc.details.update(nonce=reserved_nonce, tx_hash=prepared_tx.tx_hash)
+            raise
 
     async def _submit_prepared_transaction(
         self,
@@ -918,13 +920,7 @@ class XianAsync:
     ) -> None:
         raw_result = response.get("tx_result")
         tx_result = raw_result if isinstance(raw_result, dict) else {}
-        code = tx_result.get("code")
-        height = str(response.get("height", ""))
-        if (
-            type(code) is not int
-            or not 0 <= code <= 0xFFFF_FFFF
-            or not re.fullmatch(r"[0-9]*[1-9][0-9]*", height)
-        ):
+        if not tr.has_execution_outcome(response.get("height"), tx_result):
             if result["admission"] == "accepted":
                 result["message"] = tx_result.get("log") or "Transaction was not finalized"
             return
