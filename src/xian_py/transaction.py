@@ -681,11 +681,11 @@ async def _scan_for_tx_async(
     try:
         sync_info = status["result"]["sync_info"]
         latest_height = int(sync_info["latest_block_height"])
-    except (KeyError, TypeError, ValueError, OverflowError):
+    except KeyError, TypeError, ValueError, OverflowError:
         return None, last_scanned_height
     try:
         earliest_height = int(sync_info.get("earliest_block_height", 1))
-    except (TypeError, ValueError, OverflowError):
+    except TypeError, ValueError, OverflowError:
         earliest_height = 1
 
     # Limit the first scan to eight blocks, then scan each new committed height.
