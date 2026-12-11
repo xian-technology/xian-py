@@ -630,7 +630,13 @@ async def _read_receipt_block_txs(
             error.get("data") or error.get("message") or "Block is unavailable",
             details={"height": height, "error": error},
         )
-    return block.get("result", {}).get("block", {}).get("data", {}).get("txs") or []
+    payload = _rpc_object(_rpc_object(block.get("result")).get("block"))
+    header = _rpc_object(payload.get("header"))
+    if str(header.get("height")) != str(height):
+        raise RpcError(
+            "Block response height does not match the requested height", details={"height": height}
+        )
+    return _rpc_object(payload.get("data")).get("txs") or []
 
 
 async def _lookup_tx_in_recent_blocks_async(
@@ -654,7 +660,13 @@ async def _lookup_tx_in_recent_blocks_async(
                 height,
                 session=session,
             )
-            txs_results = block_results.get("result", {}).get("txs_results") or []
+            results = _rpc_object(block_results.get("result"))
+            if str(results.get("height")) != str(height):
+                raise RpcError(
+                    "Block results height does not match the requested height",
+                    details={"height": height},
+                )
+            txs_results = results.get("txs_results") or []
             if index >= len(txs_results) or not isinstance(txs_results[index], dict):
                 raise RpcError(
                     "Transaction execution results are unavailable",

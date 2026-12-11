@@ -514,7 +514,7 @@ class XianAsync:
         byte_string = response["value"]
         type_of_data = response.get("info")
 
-        if byte_string is None or byte_string == "AA==":
+        if byte_string is None or (byte_string == "AA==" and type_of_data != "str"):
             return None
 
         text = tr.decode_str(byte_string)

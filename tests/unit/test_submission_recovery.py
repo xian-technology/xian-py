@@ -188,8 +188,9 @@ def test_refusal_and_refresh_preserve_previously_admitted_nonces():
     "results",
     [
         {"error": {"message": "pruned"}},
-        {"result": {"txs_results": []}},
-        {"result": {"txs_results": [{}]}},
+        {"result": {"height": "1", "txs_results": []}},
+        {"result": {"height": "1", "txs_results": [{}]}},
+        {"result": {"height": "2", "txs_results": [{"code": 0}]}},
     ],
 )
 def test_block_fallback_never_invents_success(results):
@@ -201,7 +202,13 @@ def test_block_fallback_never_invents_success(results):
             patch.object(
                 tr,
                 "get_block_async",
-                AsyncMock(return_value={"result": {"block": {"data": {"txs": [block_tx]}}}}),
+                AsyncMock(
+                    return_value={
+                        "result": {
+                            "block": {"header": {"height": "1"}, "data": {"txs": [block_tx]}}
+                        }
+                    }
+                ),
             ),
             patch.object(tr, "get_block_results_async", AsyncMock(return_value=results)),
         ):
@@ -250,8 +257,9 @@ def test_cancellation_after_broadcast_quarantines_but_explicit_nonce_does_not_cl
     "unavailable",
     [
         {"error": {"message": "results not yet available"}},
-        {"result": {"txs_results": []}},
-        {"result": {"txs_results": [{}]}},
+        {"result": {"height": "1", "txs_results": []}},
+        {"result": {"height": "1", "txs_results": [{}]}},
+        {"result": {"height": "2", "txs_results": [{"code": 0}]}},
     ],
 )
 def test_receipt_polling_retries_block_until_actual_execution_results_exist(code, unavailable):
@@ -259,7 +267,11 @@ def test_receipt_polling_retries_block_until_actual_execution_results_exist(code
     block_tx = base64.b64encode(prepared.submitted_bytes).decode()
 
     async def scenario():
-        blocks = AsyncMock(return_value={"result": {"block": {"data": {"txs": [block_tx]}}}})
+        blocks = AsyncMock(
+            return_value={
+                "result": {"block": {"header": {"height": "1"}, "data": {"txs": [block_tx]}}}
+            }
+        )
         with (
             patch.object(
                 tr, "get_tx_async", AsyncMock(return_value={"error": {"message": "index pending"}})
@@ -281,7 +293,12 @@ def test_receipt_polling_retries_block_until_actual_execution_results_exist(code
                 AsyncMock(
                     side_effect=[
                         unavailable,
-                        {"result": {"txs_results": [{"code": code, "log": "actual execution"}]}},
+                        {
+                            "result": {
+                                "height": "1",
+                                "txs_results": [{"code": code, "log": "actual execution"}],
+                            }
+                        },
                     ]
                 ),
             ),

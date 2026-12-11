@@ -636,9 +636,10 @@ def test_wait_for_tx_async_falls_back_to_recent_block_scan(
                 {
                     "result": {
                         "block": {
+                            "header": {"height": str(first_scan_height)},
                             "data": {
                                 "txs": [block_tx],
-                            }
+                            },
                         }
                     }
                 }
@@ -646,13 +647,14 @@ def test_wait_for_tx_async_falls_back_to_recent_block_scan(
             _FakeResponse(
                 {
                     "result": {
+                        "height": str(first_scan_height),
                         "txs_results": [
                             {
                                 "code": 0,
                                 "data": _b64(json.dumps({"status": 0, "result": "ok"})),
                                 "log": "",
                             }
-                        ]
+                        ],
                     }
                 }
             ),
@@ -690,7 +692,7 @@ def test_wait_for_tx_scans_only_new_retained_blocks_after_the_first_scan(next_he
         get_responses=[
             _FakeResponse(not_found),
             _FakeResponse({"result": {"sync_info": {"latest_block_height": "1"}}}),
-            _FakeResponse({"result": {"block": {"data": {"txs": []}}}}),
+            _FakeResponse({"result": {"block": {"header": {"height": "1"}, "data": {"txs": []}}}}),
             _FakeResponse(not_found),
             _FakeResponse({"result": {"sync_info": {"latest_block_height": "1"}}}),
             _FakeResponse(not_found),
@@ -704,8 +706,19 @@ def test_wait_for_tx_scans_only_new_retained_blocks_after_the_first_scan(next_he
                     }
                 }
             ),
-            _FakeResponse({"result": {"block": {"data": {"txs": [_b64(tx_hex)]}}}}),
-            _FakeResponse({"result": {"txs_results": [{"code": 0, "data": None}]}}),
+            _FakeResponse(
+                {
+                    "result": {
+                        "block": {
+                            "header": {"height": str(next_height)},
+                            "data": {"txs": [_b64(tx_hex)]},
+                        }
+                    }
+                }
+            ),
+            _FakeResponse(
+                {"result": {"height": str(next_height), "txs_results": [{"code": 0, "data": None}]}}
+            ),
         ]
     )
 
@@ -720,7 +733,8 @@ def test_wait_for_tx_scans_only_new_retained_blocks_after_the_first_scan(next_he
     ]
 
 
-def test_wait_for_tx_retries_a_temporarily_unavailable_block() -> None:
+@pytest.mark.parametrize("stale", [False, True])
+def test_wait_for_tx_retries_a_temporarily_unavailable_block(stale: bool) -> None:
     tx_hex = json.dumps({"payload": {"contract": "currency"}}).encode().hex()
     tx_hash = hashlib.sha256(tx_hex.encode("ascii")).hexdigest().upper()
     block_url = "http://node/block?height=1"
@@ -734,12 +748,29 @@ def test_wait_for_tx_retries_a_temporarily_unavailable_block() -> None:
                 return _FakeResponse({"result": {"sync_info": {"latest_block_height": "1"}}})
             if url == block_url:
                 if self.calls.count(("get", block_url)) == 1:
+                    if stale:
+                        return _FakeResponse(
+                            {
+                                "result": {
+                                    "block": {
+                                        "header": {"height": "2"},
+                                        "data": {"txs": [_b64(tx_hex)]},
+                                    }
+                                }
+                            }
+                        )
                     return _FakeResponse(
                         {"error": {"data": "block at height 1 is temporarily unavailable"}}
                     )
-                return _FakeResponse({"result": {"block": {"data": {"txs": [_b64(tx_hex)]}}}})
+                return _FakeResponse(
+                    {
+                        "result": {
+                            "block": {"header": {"height": "1"}, "data": {"txs": [_b64(tx_hex)]}}
+                        }
+                    }
+                )
             assert url == "http://node/block_results?height=1"
-            return _FakeResponse({"result": {"txs_results": [{"code": 0}]}})
+            return _FakeResponse({"result": {"height": "1", "txs_results": [{"code": 0}]}})
 
     session = Session()
 

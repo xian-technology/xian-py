@@ -1589,6 +1589,21 @@ def test_v1_xian_async_get_state_decodes_supported_value_shapes() -> None:
     assert asyncio.run(client.get_state("currency", "balances", "alice")) is True
 
 
+def test_xian_async_get_state_distinguishes_a_nul_string_from_missing_state() -> None:
+    client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
+    client._session = _FakeSession(
+        post_responses=[
+            _FakeResponse({"result": {"response": {"value": "AA==", "info": "str"}}}),
+            _FakeResponse({"result": {"response": {"value": "AA=="}}}),
+            _FakeResponse({"result": {"response": {"value": None, "info": "str"}}}),
+        ]
+    )
+
+    assert asyncio.run(client.get_state("con_demo", "label")) == "\0"
+    assert asyncio.run(client.get_state("con_demo", "missing")) is None
+    assert asyncio.run(client.get_state("con_demo", "missing")) is None
+
+
 def test_v1_xian_async_call_decodes_structured_return_value() -> None:
     client = XianAsync(
         "http://node",
