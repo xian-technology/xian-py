@@ -605,7 +605,11 @@ async def broadcast_tx_nowait_async(
 
 
 def _hash_block_tx(block_tx: str) -> str:
-    return hashlib.sha256(b64decode(block_tx, validate=True)).hexdigest().upper()
+    try:
+        submitted = b64decode(block_tx, validate=True)
+    except (TypeError, ValueError) as exc:
+        raise RpcError("Invalid block transaction encoding") from exc
+    return hashlib.sha256(submitted).hexdigest().upper()
 
 
 def decode_execution_data(value: Any, *, vm_profile: str) -> Any:
@@ -623,15 +627,19 @@ def decode_execution_data(value: Any, *, vm_profile: str) -> Any:
         return decoded
 
 
+def _receipt_error(error: Any) -> str | None:
+    details = _rpc_object(error)
+    return details.get("data") or details.get("message")
+
+
 async def _read_receipt_block_txs(
     node_url: str, height: int, session: aiohttp.ClientSession | None
 ) -> list[str]:
     block = await get_block_async(node_url, height, session=session)
     if "error" in block:
-        error = block["error"]
         raise RpcError(
-            error.get("data") or error.get("message") or "Block is unavailable",
-            details={"height": height, "error": error},
+            _receipt_error(block["error"]) or "Block is unavailable",
+            details={"height": height, "error": block["error"]},
         )
     payload = _rpc_object(_rpc_object(block.get("result")).get("block"))
     header = _rpc_object(payload.get("header"))
@@ -639,7 +647,83 @@ async def _read_receipt_block_txs(
         raise RpcError(
             "Block response height does not match the requested height", details={"height": height}
         )
-    return _rpc_object(payload.get("data")).get("txs") or []
+    txs = _rpc_object(payload.get("data")).get("txs")
+    if not isinstance(txs, list):
+        raise RpcError("Block transactions are unavailable", details={"height": height})
+    return txs
+
+
+def _receipt_result(response: dict, height: int, index: int, tx_hash: str) -> dict:
+    results = _rpc_object(response.get("result"))
+    if str(results.get("height")) != str(height):
+        raise RpcError(
+            "Block results height does not match the requested height",
+            details={"height": height},
+        )
+    entries = results.get("txs_results")
+    if (
+        not isinstance(entries, list)
+        or index >= len(entries)
+        or not isinstance(entries[index], dict)
+    ):
+        raise RpcError(
+            "Transaction execution results are unavailable",
+            details={"tx_hash": tx_hash, "height": height, "index": index},
+        )
+    tx_result = entries[index]
+    if not _is_result_code(tx_result.get("code")):
+        raise RpcError("Transaction execution result has no valid status code")
+    return tx_result
+
+
+@dataclass
+class _ReceiptScan:
+    node_url: str
+    tx_hash: str
+    vm_profile: str
+    session: aiohttp.ClientSession | None
+    next_height: int | None = None
+
+    async def poll(self) -> dict | None:
+        status = await get_status_async(self.node_url, session=self.session)
+        try:
+            sync_info = status["result"]["sync_info"]
+            latest = int(sync_info["latest_block_height"])
+        except KeyError, TypeError, ValueError, OverflowError:
+            return None
+        try:
+            earliest = int(sync_info.get("earliest_block_height", 0))
+        except TypeError, ValueError, OverflowError:
+            earliest = 0
+
+        # Apply the eight-block window only once, even if the first lookup fails.
+        start = latest - 7 if self.next_height is None else self.next_height
+        return await self.scan(max(1, start, earliest), latest)
+
+    async def scan(self, start_height: int, end_height: int) -> dict | None:
+        for height in range(start_height, end_height + 1):
+            # Retry this height until both the block and any matching result are readable.
+            self.next_height = height
+            txs = await _read_receipt_block_txs(self.node_url, height, self.session)
+            for index, tx in enumerate(txs):
+                if _hash_block_tx(tx) == self.tx_hash:
+                    return await self.receipt(height, index, tx)
+            self.next_height = height + 1
+        return None
+
+    async def receipt(self, height: int, index: int, tx: str) -> dict:
+        response = await get_block_results_async(self.node_url, height, session=self.session)
+        result = _receipt_result(response, height, index, self.tx_hash)
+        data = decode_execution_data(result.get("data"), vm_profile=self.vm_profile)
+        return {
+            "result": {
+                "hash": self.tx_hash,
+                "height": str(height),
+                "index": index,
+                "tx": decode_dict(tx, vm_profile=self.vm_profile),
+                "tx_result": {**result, "data": data},
+            }
+        }
 
 
 async def _lookup_tx_in_recent_blocks_async(
@@ -651,81 +735,9 @@ async def _lookup_tx_in_recent_blocks_async(
     vm_profile: str = DEFAULT_VM_PROFILE,
     session: aiohttp.ClientSession | None = None,
 ) -> dict[str, Any] | None:
-    target_hash = tx_hash.upper()
-    for height in range(start_height, end_height + 1):
-        block_txs = await _read_receipt_block_txs(node_url, height, session)
-        for index, block_tx in enumerate(block_txs):
-            if _hash_block_tx(block_tx) != target_hash:
-                continue
-
-            block_results = await get_block_results_async(
-                node_url,
-                height,
-                session=session,
-            )
-            results = _rpc_object(block_results.get("result"))
-            if str(results.get("height")) != str(height):
-                raise RpcError(
-                    "Block results height does not match the requested height",
-                    details={"height": height},
-                )
-            txs_results = results.get("txs_results") or []
-            if index >= len(txs_results) or not isinstance(txs_results[index], dict):
-                raise RpcError(
-                    "Transaction execution results are unavailable",
-                    details={
-                        "tx_hash": target_hash,
-                        "height": height,
-                        "index": index,
-                    },
-                )
-            tx_result = dict(txs_results[index])
-            if not _is_result_code(tx_result.get("code")):
-                raise RpcError("Transaction execution result has no valid status code")
-            tx_result["data"] = decode_execution_data(tx_result.get("data"), vm_profile=vm_profile)
-            return {
-                "result": {
-                    "hash": target_hash,
-                    "height": str(height),
-                    "index": index,
-                    "tx": decode_dict(block_tx, vm_profile=vm_profile),
-                    "tx_result": tx_result,
-                }
-            }
-    return None
-
-
-async def _scan_for_tx_async(
-    node_url: str,
-    tx_hash: str,
-    *,
-    last_scanned_height: int,
-    vm_profile: str,
-    session: aiohttp.ClientSession | None,
-) -> tuple[dict[str, Any] | None, int]:
-    status = await get_status_async(node_url, session=session)
-    try:
-        sync_info = status["result"]["sync_info"]
-        latest_height = int(sync_info["latest_block_height"])
-    except KeyError, TypeError, ValueError, OverflowError:
-        return None, last_scanned_height
-    try:
-        earliest_height = int(sync_info.get("earliest_block_height", 1))
-    except TypeError, ValueError, OverflowError:
-        earliest_height = 1
-
-    # Limit the first scan to eight blocks, then scan each new committed height.
-    next_height = last_scanned_height + 1 if last_scanned_height else latest_height - 7
-    start_height = max(1, next_height, earliest_height)
-    receipt = await _lookup_tx_in_recent_blocks_async(
-        node_url,
-        tx_hash,
-        start_height=start_height,
-        end_height=latest_height,
-        vm_profile=vm_profile,
-        session=session,
-    )
-    return receipt, max(last_scanned_height, latest_height)
+    """Scan an explicit range for the localnet workload client."""
+    scanner = _ReceiptScan(node_url, tx_hash.upper(), vm_profile, session)
+    return await scanner.scan(start_height, end_height)
 
 
 async def wait_for_tx_async(
@@ -741,7 +753,7 @@ async def wait_for_tx_async(
     Poll the node until a transaction becomes available or timeout expires.
     """
     last_error: str | None = None
-    last_scanned_height = 0
+    scanner = _ReceiptScan(node_url, tx_hash.upper(), vm_profile, session)
 
     try:
         async with timeout(timeout_seconds):
@@ -763,15 +775,9 @@ async def wait_for_tx_async(
                     if "error" not in data:
                         return data
 
-                    last_error = data["error"].get("data") or data["error"].get("message")
+                    last_error = _receipt_error(data["error"])
                 try:
-                    fallback, last_scanned_height = await _scan_for_tx_async(
-                        node_url,
-                        tx_hash,
-                        last_scanned_height=last_scanned_height,
-                        vm_profile=vm_profile,
-                        session=session,
-                    )
+                    fallback = await scanner.poll()
                 except (TransportError, RpcError) as exc:
                     # The block or its execution results may become available
                     # on the next poll. Leave the scan cursor in place.

@@ -733,8 +733,17 @@ def test_wait_for_tx_scans_only_new_retained_blocks_after_the_first_scan(next_he
     ]
 
 
-@pytest.mark.parametrize("stale", [False, True])
-def test_wait_for_tx_retries_a_temporarily_unavailable_block(stale: bool) -> None:
+@pytest.mark.parametrize(
+    "unavailable",
+    [
+        {"error": {"data": "block at height 1 is temporarily unavailable"}},
+        {"result": {"block": {"header": {"height": "2"}, "data": {"txs": []}}}},
+        {"result": {"block": {"header": {"height": "1"}}}},
+        {"result": {"block": {"header": {"height": "1"}, "data": {"txs": {}}}}},
+        {"result": {"block": {"header": {"height": "1"}, "data": {"txs": ["!"]}}}},
+    ],
+)
+def test_wait_for_tx_retries_a_temporarily_unavailable_block(unavailable: dict) -> None:
     tx_hex = json.dumps({"payload": {"contract": "currency"}}).encode().hex()
     tx_hash = hashlib.sha256(tx_hex.encode("ascii")).hexdigest().upper()
     block_url = "http://node/block?height=1"
@@ -748,20 +757,7 @@ def test_wait_for_tx_retries_a_temporarily_unavailable_block(stale: bool) -> Non
                 return _FakeResponse({"result": {"sync_info": {"latest_block_height": "1"}}})
             if url == block_url:
                 if self.calls.count(("get", block_url)) == 1:
-                    if stale:
-                        return _FakeResponse(
-                            {
-                                "result": {
-                                    "block": {
-                                        "header": {"height": "2"},
-                                        "data": {"txs": [_b64(tx_hex)]},
-                                    }
-                                }
-                            }
-                        )
-                    return _FakeResponse(
-                        {"error": {"data": "block at height 1 is temporarily unavailable"}}
-                    )
+                    return _FakeResponse(unavailable)
                 return _FakeResponse(
                     {
                         "result": {

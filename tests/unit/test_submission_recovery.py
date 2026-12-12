@@ -253,25 +253,31 @@ def test_cancellation_after_broadcast_quarantines_but_explicit_nonce_does_not_cl
 
 
 @pytest.mark.parametrize("code", [0, 1])
+@pytest.mark.parametrize(("height", "next_tip"), [(1, 9), (2, 8)])
 @pytest.mark.parametrize(
     "unavailable",
     [
         {"error": {"message": "results not yet available"}},
+        {"result": {"height": "1", "txs_results": {"0": {"code": 0}}}},
         {"result": {"height": "1", "txs_results": []}},
         {"result": {"height": "1", "txs_results": [{}]}},
-        {"result": {"height": "2", "txs_results": [{"code": 0}]}},
+        {"result": {"height": "3", "txs_results": [{"code": 0}]}},
     ],
 )
-def test_receipt_polling_retries_block_until_actual_execution_results_exist(code, unavailable):
+def test_receipt_polling_retries_block_until_actual_execution_results_exist(
+    code, height, next_tip, unavailable
+):
     prepared = tr.prepare_transaction({"payload": {"value": 1}})
     block_tx = base64.b64encode(prepared.submitted_bytes).decode()
 
     async def scenario():
-        blocks = AsyncMock(
-            return_value={
-                "result": {"block": {"header": {"height": "1"}, "data": {"txs": [block_tx]}}}
+        async def block(_url, requested, **kwargs):
+            txs = [block_tx] if requested == height else []
+            return {
+                "result": {"block": {"header": {"height": str(requested)}, "data": {"txs": txs}}}
             }
-        )
+
+        blocks = AsyncMock(side_effect=block)
         with (
             patch.object(
                 tr, "get_tx_async", AsyncMock(return_value={"error": {"message": "index pending"}})
@@ -281,8 +287,8 @@ def test_receipt_polling_retries_block_until_actual_execution_results_exist(code
                 "get_status_async",
                 AsyncMock(
                     side_effect=[
-                        {"result": {"sync_info": {"latest_block_height": "1"}}},
-                        {"result": {"sync_info": {"latest_block_height": "2"}}},
+                        {"result": {"sync_info": {"latest_block_height": "8"}}},
+                        {"result": {"sync_info": {"latest_block_height": str(next_tip)}}},
                     ]
                 ),
             ),
@@ -295,7 +301,7 @@ def test_receipt_polling_retries_block_until_actual_execution_results_exist(code
                         unavailable,
                         {
                             "result": {
-                                "height": "1",
+                                "height": str(height),
                                 "txs_results": [{"code": code, "log": "actual execution"}],
                             }
                         },
@@ -308,7 +314,10 @@ def test_receipt_polling_retries_block_until_actual_execution_results_exist(code
             )
             assert result["result"]["tx_result"]["code"] == code
             assert result["result"]["tx_result"]["log"] == "actual execution"
-            assert [call.args[1] for call in blocks.await_args_list] == [1, 1]
+            assert [call.args[1] for call in blocks.await_args_list] == [
+                *range(1, height + 1),
+                height,
+            ]
 
     asyncio.run(scenario())
 
