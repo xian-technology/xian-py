@@ -297,6 +297,10 @@ hash to confirm the original call's outcome. If a retry returned a CheckTx
 rejection after an earlier response was lost, `admission` can report that
 rejection alongside a receipt confirming execution of the original attempt.
 
+If a broadcast response contains a hash that differs from the signed bytes,
+the SDK raises `RpcError`. Look up the local hash in `details["tx_hash"]`
+before sending again. A mismatched response leaves execution uncertain.
+
 When broadcasting signed bytes through the low-level RPC helpers, use
 `xian_py.transaction.classify_broadcast_response` to interpret a node's reply.
 For example, after a sync broadcast the classifier identifies CheckTx evidence,

@@ -533,7 +533,7 @@ async def _post_transaction(
     """
     prepared_tx = prepare_transaction(tx)
     try:
-        return await request_json_async(
+        response = await request_json_async(
             "POST",
             f"{node_url.rstrip('/')}/",
             session=session,
@@ -550,6 +550,15 @@ async def _post_transaction(
         raise
     except Exception as e:
         raise XianException(e) from e
+
+    returned_hash = _rpc_object(response.get("result")).get("hash")
+    if returned_hash is not None and (
+        not isinstance(returned_hash, str) or returned_hash.upper() != prepared_tx.tx_hash
+    ):
+        raise RpcError(
+            "Broadcast transaction hash mismatch", details={"tx_hash": prepared_tx.tx_hash}
+        )
+    return response
 
 
 async def broadcast_tx_commit_async(

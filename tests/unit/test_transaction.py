@@ -9,7 +9,13 @@ import aiohttp
 import pytest
 from xian_runtime_types.decimal import ContractingDecimal
 
-from xian_py.exception import TransactionError, TransportError, TxTimeoutError, XianException
+from xian_py.exception import (
+    RpcError,
+    TransactionError,
+    TransportError,
+    TxTimeoutError,
+    XianException,
+)
 from xian_py.formatting import format_dictionary
 from xian_py.transaction import (
     PreparedTransaction,
@@ -386,9 +392,7 @@ def test_format_dictionary_rejects_non_string_keys() -> None:
     ],
 )
 def test_broadcast_tx_async_posts_tx_in_request_body(broadcast_fn, method: str) -> None:
-    fake_session = _FakeClientSession(
-        post_responses=[_FakeResponse({"result": {"hash": "abc123"}})]
-    )
+    fake_session = _FakeClientSession(post_responses=[_FakeResponse({"result": {}})])
     wallet = Wallet()
     tx = create_tx(
         {
@@ -417,6 +421,21 @@ def test_broadcast_tx_async_posts_tx_in_request_body(broadcast_fn, method: str) 
             }
         }
     ]
+
+
+@pytest.mark.parametrize(
+    "broadcast", [broadcast_tx_wait_async, broadcast_tx_nowait_async, broadcast_tx_commit_async]
+)
+@pytest.mark.parametrize("returned_hash", ["B" * 64, 42])
+def test_broadcast_rejects_an_unrelated_transaction_hash(broadcast, returned_hash):
+    prepared = prepare_transaction(b'{"metadata": {}, "payload": {}}')
+    response = {"result": {"hash": returned_hash, "code": 0}}
+    session = _FakeClientSession(post_responses=[_FakeResponse(response)])
+
+    with pytest.raises(RpcError, match="hash") as error:
+        asyncio.run(broadcast("http://node", prepared, session=session))
+
+    assert error.value.details["tx_hash"] == prepared.tx_hash
 
 
 def test_prepare_transaction_preserves_json_and_matches_submitted_byte_hash() -> None:
@@ -453,12 +472,12 @@ def test_prepare_transaction_preserves_json_and_matches_submitted_byte_hash() ->
 def test_broadcast_prepared_transaction_posts_exact_submitted_bytes(
     broadcast_fn, method: str
 ) -> None:
-    fake_session = _FakeClientSession(
-        post_responses=[_FakeResponse({"result": {"hash": "abc123"}})]
-    )
     raw_tx = b'{ "metadata": {}, "payload": {"memo": "caf\\u00e9"} }\n'
     prepared_tx = prepare_transaction(raw_tx)
 
+    fake_session = _FakeClientSession(
+        post_responses=[_FakeResponse({"result": {"hash": prepared_tx.tx_hash.lower()}})]
+    )
     with patch("xian_py.transaction.aiohttp.ClientSession", return_value=fake_session):
         asyncio.run(broadcast_fn("http://node", prepared_tx))
 
