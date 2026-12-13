@@ -375,6 +375,10 @@ async def get_tx_async(
     if not decode or "error" in data:
         return data
 
+    return _decode_indexed_receipt(data, tx_hash, vm_profile)
+
+
+def _decode_indexed_receipt(data: dict, tx_hash: str, vm_profile: str) -> dict:
     result = _rpc_object(data.get("result"))
     tx_result = _rpc_object(result.get("tx_result"))
     result_hash = result.get("hash")
@@ -385,6 +389,8 @@ async def get_tx_async(
     ):
         raise RpcError("Invalid indexed transaction receipt", details={"tx_hash": tx_hash})
     if result.get("tx") is not None:
+        if _hash_block_tx(result["tx"]) != tx_hash.upper():
+            raise RpcError("Indexed transaction hash mismatch", details={"tx_hash": tx_hash})
         result["tx"] = decode_dict(result["tx"], vm_profile=vm_profile)
     if tx_result.get("data") not in (None, ""):
         tx_result["data"] = decode_execution_data(tx_result["data"], vm_profile=vm_profile)

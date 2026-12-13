@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from xian_py.exception import RpcError, TxNotFoundError
+from xian_py.transaction import prepare_transaction
 from xian_py.xian_async import XianAsync
 
 CHAIN_ID = "xian-launch-1"
@@ -180,19 +181,38 @@ def test_indexed_lookup_requires_receipt_evidence(hash_value, height, tx_result)
 def test_indexed_lookup_reports_execution_failure_without_application_data(
     application_data,
 ) -> None:
-    tx = b64encode(json.dumps({"payload": {}}).encode().hex().encode()).decode()
+    prepared = prepare_transaction({"payload": {}})
     result = {
-        "hash": UNKNOWN_HASH,
+        "hash": prepared.tx_hash,
         "height": "17",
-        "tx": tx,
+        "tx": b64encode(prepared.submitted_bytes).decode(),
         "tx_result": {"code": 1, "log": "execution failed", **application_data},
     }
     session = _node(**{"/tx": (200, {"result": result})})
 
     async def lookup():
         client = XianAsync("http://node", chain_id=CHAIN_ID, session=session)
-        return await client.get_tx(UNKNOWN_HASH)
+        return await client.get_tx(prepared.tx_hash)
 
     receipt = _run(lookup)
     assert receipt.success is False
     assert receipt.message == "execution failed"
+
+
+def test_indexed_lookup_checks_submitted_bytes_against_hash() -> None:
+    requested = prepare_transaction({"payload": {"nonce": 1}})
+    other = prepare_transaction({"payload": {"nonce": 2}})
+    result = {
+        "hash": requested.tx_hash,
+        "height": "17",
+        "tx": b64encode(other.submitted_bytes).decode(),
+        "tx_result": {"code": 0},
+    }
+    session = _node(**{"/tx": (200, {"result": result})})
+
+    async def lookup():
+        client = XianAsync("http://node", chain_id=CHAIN_ID, session=session)
+        return await client.get_tx(requested.tx_hash)
+
+    with pytest.raises(RpcError):
+        _run(lookup)

@@ -498,6 +498,7 @@ def test_broadcast_prepared_transaction_posts_exact_submitted_bytes(
 
 
 def test_wait_for_tx_async_returns_decoded_transaction_once_found() -> None:
+    prepared = prepare_transaction({"payload": {"contract": "currency", "function": "transfer"}})
     fake_session = _FakeClientSession(
         get_responses=[
             _FakeResponse({"error": {"message": "not found", "data": "missing"}}),
@@ -513,20 +514,9 @@ def test_wait_for_tx_async_returns_decoded_transaction_once_found() -> None:
             _FakeResponse(
                 {
                     "result": {
-                        "hash": "ABC123",
+                        "hash": prepared.tx_hash,
                         "height": "17",
-                        "tx": _b64(
-                            json.dumps(
-                                {
-                                    "payload": {
-                                        "contract": "currency",
-                                        "function": "transfer",
-                                    }
-                                }
-                            )
-                            .encode("utf-8")
-                            .hex()
-                        ),
+                        "tx": base64.b64encode(prepared.submitted_bytes).decode(),
                         "tx_result": {
                             "code": 0,
                             "data": _b64(json.dumps({"status": 0, "result": "ok"})),
@@ -541,7 +531,7 @@ def test_wait_for_tx_async_returns_decoded_transaction_once_found() -> None:
         result = asyncio.run(
             wait_for_tx_async(
                 "http://node",
-                "abc123",
+                prepared.tx_hash.lower(),
                 timeout_seconds=1.0,
                 poll_interval_seconds=0.0,
             )
