@@ -1370,6 +1370,38 @@ def test_xian_async_send_tx_commit_mode_does_not_report_finalized_when_checktx_f
     assert result.message == "bad nonce"
 
 
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (_b64("500"), 500),
+        ("AA==", 0),
+        (
+            _b64("500.000000000000000000000000000001"),
+            ContractingDecimal("500.000000000000000000000000000001"),
+        ),
+    ],
+)
+def test_native_balance_excludes_simulation_fee_reservation(value, expected) -> None:
+    wallet = Wallet()
+    client = XianAsync("http://node", chain_id="xian-local-1", wallet=wallet)
+    response = {"value": value, "info": "decimal"}
+    client._session = _FakeSession(
+        post_responses=[_FakeResponse({"result": {"response": response}})]
+    )
+    simulation = AsyncMock(return_value={"status": 0, "result": "484.9"})
+    with patch.object(tr, "simulate_tx_async", simulation):
+        assert asyncio.run(client.token().balance_of()) == expected
+    simulation.assert_not_awaited()
+    assert f"/get/currency.balances:{wallet.public_key}" in client.session.post_calls[0][0]
+
+
+def test_custom_token_can_compute_a_balance_without_a_balances_key() -> None:
+    client = XianAsync("http://node", chain_id="xian-local-1")
+    client._session = _FakeSession()
+    with patch.object(tr, "simulate_tx_async", AsyncMock(return_value={"status": 0, "result": 42})):
+        assert asyncio.run(client.get_balance("alice", contract="con_rewards")) == 42
+
+
 def test_xian_async_get_balance_falls_back_to_abci_query() -> None:
     wallet = Wallet()
     client = XianAsync("http://node", chain_id="xian-local-1", wallet=wallet)
@@ -1393,7 +1425,7 @@ def test_xian_async_get_balance_falls_back_to_abci_query() -> None:
         "simulate_tx_async",
         AsyncMock(side_effect=RuntimeError("simulation unavailable")),
     ):
-        balance = asyncio.run(client.get_balance())
+        balance = asyncio.run(client.get_balance(contract="con_rewards"))
 
     assert balance == ContractingDecimal("12.5")
 

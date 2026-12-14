@@ -567,6 +567,11 @@ class XianAsync:
         contract: str = "currency",
     ) -> int | ContractingDecimal:
         address = address or self.wallet.public_key
+        # A simulated sender sees its native balance after the fee reservation.
+        if contract == "currency":
+            balance = await self.get_state(contract, "balances", address)
+            return 0 if balance is None else _balance_value(balance)
+
         payload = {
             "contract": contract,
             "function": "balance_of",
@@ -583,7 +588,7 @@ class XianAsync:
             return _balance_value(_require_executed(simulation)["result"])
         except Exception:
             try:
-                balance = await self._abci_query_value(f"/get/{contract}.balances:{address}")
+                balance = await self.get_state(contract, "balances", address)
                 return _balance_value(balance)
             except Exception as exc:
                 raise XianException(exc) from exc
