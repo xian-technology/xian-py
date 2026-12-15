@@ -795,10 +795,10 @@ def test_wait_for_tx_retries_a_temporarily_unavailable_block(unavailable: dict) 
 
 @pytest.mark.parametrize(
     "state_key",
-    ["a b", "a+b", "a&b=c", "a#b", "a%41b", "a;b", "a?b", "ü"],
+    ["a b", "a+b", "a&b=c", "a#b", "a%41b", "a;b", "a?b", "ü", r"a\nb", 'a"b', "a\nb"],
 )
 def test_abci_query_async_sends_the_exact_path_over_http(state_key: str) -> None:
-    """CometBFT decodes the query string like Go's url.ParseQuery."""
+    """The node parses the URL query, then decodes quoted path parameters as JSON."""
     from urllib.parse import parse_qs, urlsplit
 
     from aiohttp import web
@@ -829,7 +829,8 @@ def test_abci_query_async_sends_the_exact_path_over_http(state_key: str) -> None
 
     query = urlsplit(raw_paths[0]).query
     assert ";" not in query  # Go's url.ParseQuery rejects raw semicolons.
-    assert parse_qs(query, keep_blank_values=True) == {"path": [f'"{path}"']}
+    (quoted_path,) = parse_qs(query, keep_blank_values=True)["path"]
+    assert json.loads(quoted_path) == path
 
 
 @pytest.mark.parametrize(

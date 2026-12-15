@@ -270,7 +270,7 @@ async def abci_query_async(
     session: aiohttp.ClientSession | None = None,
 ) -> dict[str, Any]:
     # Percent-encode delimiters such as + & # % ; so the node receives this exact path.
-    quoted_path = quote(f'"{path}"', safe='/:=,"')
+    quoted_path = quote(json.dumps(path, ensure_ascii=False), safe='/:=,"')
     if len(quoted_path) > 4096:
         # Simulations can carry a whole signed transaction. Keep it out of HTTP request lines.
         data = await request_json_async(
