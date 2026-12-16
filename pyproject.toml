@@ -52,6 +52,7 @@ where = ["src"]
 testpaths = ["tests"]
 
 [tool.ruff]
+target-version = "py313"
 line-length = 100
 # Contract sources use runtime-injected names (ctx, export, Hash, ...)
 # that standalone linting cannot resolve.

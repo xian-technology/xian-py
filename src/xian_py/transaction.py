@@ -704,11 +704,11 @@ class _ReceiptScan:
         try:
             sync_info = status["result"]["sync_info"]
             latest = int(sync_info["latest_block_height"])
-        except KeyError, TypeError, ValueError, OverflowError:
+        except (KeyError, TypeError, ValueError, OverflowError):
             return None
         try:
             earliest = int(sync_info.get("earliest_block_height", 0))
-        except TypeError, ValueError, OverflowError:
+        except (TypeError, ValueError, OverflowError):
             earliest = 0
 
         # Apply the eight-block window only once, even if the first lookup fails.
