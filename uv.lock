@@ -1046,7 +1046,7 @@ wheels = [
 
 [[package]]
 name = "xian-tech-accounts"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "../xian-contracting/packages/xian-accounts" }
 dependencies = [
     { name = "pynacl" },
@@ -1066,12 +1066,12 @@ provides-extras = ["hybrid"]
 
 [[package]]
 name = "xian-tech-compiler-core"
-version = "0.3.0"
+version = "0.3.1"
 source = { directory = "../xian-contracting/packages/xian-compiler-core" }
 
 [[package]]
 name = "xian-tech-py"
-version = "0.7.0"
+version = "0.7.1"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
@@ -1133,7 +1133,7 @@ dev = [
 
 [[package]]
 name = "xian-tech-runtime-types"
-version = "0.1.6"
+version = "0.1.7"
 source = { editable = "../xian-contracting/packages/xian-runtime-types" }
 
 [[package]]
