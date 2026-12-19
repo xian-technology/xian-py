@@ -253,3 +253,42 @@ def test_opened_wallet_reuses_its_verified_signing_keys(monkeypatch):
         )
     with pytest.raises((ValueError, BadSignatureError)):
         w.sign_transaction({**p, "chain_id": "different"})
+
+
+def test_binary_native_payment_post_and_decode():
+    import asyncio
+    from base64 import b64encode
+    from unittest.mock import patch
+
+    from xian_py.account_master import MasterAccountTransitionDraft
+    from xian_py.transaction import broadcast_tx_wait_async, decode_dict
+
+    d = MasterAccountTransitionDraft.create("local-test")
+    record = b"XMP1\x02" + bytes(97236)
+    p = {
+        **payload(d),
+        "contract": "con_native_shielded_pool",
+        "function": "pay",
+        "kwargs": {"record": b64encode(record).decode()},
+    }
+    tx = create_tx(p, HybridWallet(d.active))
+    prep = prepare_transaction(tx)
+    prefix = b"XIAN\x01" + bytes.fromhex(tx["metadata"]["auth"]["signature"])
+    expected = prefix + record + canonical_json(dict(p, kwargs={"record": ""})).encode()
+    assert prep.submitted_bytes == expected
+    assert decode_dict(b64encode(expected).decode()) == tx
+    with pytest.raises(ValueError):
+        decode_dict(b64encode(prefix + canonical_json(p).encode()).decode())
+    with patch(
+        "xian_py.transaction.request_json_async", return_value={"result": {"hash": prep.tx_hash}}
+    ) as rpc:
+        asyncio.run(broadcast_tx_wait_async("http://node", prep))
+        rpc.assert_awaited_once_with(
+            "POST",
+            "http://node/broadcast_tx_sync",
+            session=None,
+            request_kwargs={
+                "headers": {"Content-Type": "application/octet-stream"},
+                "data": expected,
+            },
+        )

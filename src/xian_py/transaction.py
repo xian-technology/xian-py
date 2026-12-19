@@ -16,7 +16,15 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 import aiohttp
-from xian_accounts.hybrid import AUTH_BYTES, COMPACT_TAG, SCHEME, compact_transaction, hex_bytes
+from xian_accounts.hybrid import (
+    AUTH_BYTES,
+    COMPACT_TAG,
+    PAY_MAGIC,
+    SCHEME,
+    compact_transaction,
+    hex_bytes,
+    signed_payload,
+)
 from xian_runtime_types.encoding import decode, encode_wire, loads_wire_json
 from xian_runtime_types.numeric_wire import SAFE_INTEGER
 
@@ -204,8 +212,9 @@ def decode_dict(encoded_dict: str, *, vm_profile: str = DEFAULT_VM_PROFILE) -> d
             raise ValueError("compact transactions require the v2 transaction wire")
         offset = len(COMPACT_TAG) + AUTH_BYTES
         signature = raw[len(COMPACT_TAG) : offset]
-        payload_bytes = raw[offset:]
-        compact_transaction(payload_bytes, signature)
+        payload_bytes = signed_payload(raw[offset:])
+        if compact_transaction(payload_bytes, signature) != raw:
+            raise ValueError("noncanonical compact transaction")
         payload = loads_wire_json(payload_bytes.decode("utf-8"))
         if (
             type(payload) is not dict
@@ -538,19 +547,27 @@ async def _post_transaction(
     HTTP 500 and a JSON-RPC error body: that body is the node's answer.
     """
     prepared_tx = prepare_transaction(tx)
+    raw = prepared_tx.submitted_bytes
+    binary = raw.startswith(COMPACT_TAG) and raw.startswith(
+        PAY_MAGIC, len(COMPACT_TAG) + AUTH_BYTES
+    )
+    if binary:
+        request = {"headers": {"Content-Type": "application/octet-stream"}, "data": raw}
+    else:
+        request = {
+            "json": {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": endpoint,
+                "params": {"tx": b64encode(raw).decode("ascii")},
+            }
+        }
     try:
         response = await request_json_async(
             "POST",
-            f"{node_url.rstrip('/')}/",
+            f"{node_url.rstrip('/')}/{endpoint if binary else ''}",
             session=session,
-            request_kwargs={
-                "json": {
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": endpoint,
-                    "params": {"tx": b64encode(prepared_tx.submitted_bytes).decode("ascii")},
-                }
-            },
+            request_kwargs=request,
         )
     except XianException:
         raise
