@@ -115,7 +115,10 @@ async def health() -> dict[str, Any]:
             else {
                 "worker_running": bds.worker_running,
                 "height_lag": bds.height_lag,
-                "queue_depth": bds.queue_depth,
+                "index_ready": bds.index_ready,
+                "db_status": bds.db_status,
+                "spool_pending_count": bds.spool_pending_count,
+                "spool_total_bytes": bds.spool_total_bytes,
             }
         ),
         "read_only": app.state.read_only,

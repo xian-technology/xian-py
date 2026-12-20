@@ -181,6 +181,9 @@ class NodeStatus:
     catching_up: bool | None
     raw: dict[str, Any]
     earliest_block_height: int | None = None
+    version: str | None = None
+    signing: dict[str, Any] | None = None
+    validator_info: dict[str, Any] | None = None
 
     @classmethod
     def from_status_response(cls, raw: Mapping[str, Any]) -> "NodeStatus":
@@ -189,25 +192,22 @@ class NodeStatus:
         node_info = result.get("node_info", {})
         sync_info = result.get("sync_info", {})
 
-        latest_height = sync_info.get("latest_block_height")
-        try:
-            latest_height = int(latest_height) if latest_height is not None else None
-        except (TypeError, ValueError):
-            latest_height = None
-
         catching_up = sync_info.get("catching_up")
         if isinstance(catching_up, str):
-            catching_up = catching_up.lower() == "true"
+            catching_up = {"true": True, "false": False}.get(catching_up.lower())
 
         return cls(
             node_id=node_info.get("id"),
             moniker=node_info.get("moniker"),
             network=node_info.get("network"),
-            latest_block_height=latest_height,
+            version=node_info.get("version"),
+            signing=_decode_json_mapping(result.get("signing")),
+            validator_info=_decode_json_mapping(result.get("validator_info")),
+            latest_block_height=_coerce_int(sync_info.get("latest_block_height")),
             latest_block_hash=sync_info.get("latest_block_hash"),
             latest_app_hash=sync_info.get("latest_app_hash"),
             latest_block_time_iso=sync_info.get("latest_block_time"),
-            catching_up=(bool(catching_up) if isinstance(catching_up, bool) else None),
+            catching_up=catching_up if isinstance(catching_up, bool) else None,
             raw=raw_dict,
             earliest_block_height=_coerce_int(sync_info.get("earliest_block_height")),
         )
@@ -218,13 +218,16 @@ class BdsStatus:
     worker_running: bool
     catchup_running: bool
     catching_up: bool
-    queue_depth: int
+    queue_depth: int | None
     current_block_height: int | None
     height_lag: int | None
     indexed_height: int | None
     spool_pending_count: int
     alerts: list[dict[str, Any]]
     raw: dict[str, Any]
+    index_ready: bool | None = None
+    db_status: str | None = None
+    spool_total_bytes: int | None = None
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "BdsStatus":
@@ -235,7 +238,10 @@ class BdsStatus:
             worker_running=bool(raw_dict.get("worker_running")),
             catchup_running=bool(raw_dict.get("catchup_running")),
             catching_up=bool(raw_dict.get("catching_up")),
-            queue_depth=int(raw_dict.get("queue_depth", 0)),
+            queue_depth=_coerce_int(raw_dict.get("queue_depth")),
+            index_ready=raw_dict.get("index_ready"),
+            db_status=raw_dict.get("db_status"),
+            spool_total_bytes=_coerce_int(raw_dict.get("spool_total_bytes")),
             current_block_height=raw_dict.get("current_block_height"),
             height_lag=raw_dict.get("height_lag"),
             indexed_height=indexed_height,

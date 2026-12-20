@@ -1826,7 +1826,7 @@ def test_xian_async_exposes_bds_status_as_typed_model() -> None:
                     "result": {
                         "response": {
                             "value": _b64(
-                                '{"worker_running":true,"catchup_running":false,"catching_up":true,"queue_depth":2,"current_block_height":42,"height_lag":1,"indexed":{"indexed_height":41},"spool_pending_count":0,"alerts":[]}'
+                                '{"worker_running":true,"catchup_running":false,"catching_up":true,"index_ready":true,"db_status":"ok","spool_total_bytes":921,"current_block_height":42,"height_lag":1,"indexed":{"indexed_height":41},"spool_pending_count":0,"alerts":[]}'
                             ),
                             "info": "dict",
                         }
@@ -1843,6 +1843,11 @@ def test_xian_async_exposes_bds_status_as_typed_model() -> None:
     assert status.catching_up is True
     assert status.current_block_height == 42
     assert status.indexed_height == 41
+    assert status.index_ready is True
+    assert status.db_status == "ok"
+    assert status.spool_total_bytes == 921
+    assert status.queue_depth is None
+    assert BdsStatus.from_dict({"queue_depth": 2}).queue_depth == 2
 
 
 def test_xian_async_exposes_developer_rewards_as_typed_model() -> None:
@@ -2395,6 +2400,27 @@ def test_xian_async_get_node_status_returns_typed_model() -> None:
     assert status.catching_up is False
 
 
+def test_status_distinguishes_replica_from_validator_and_preserves_unknown_sync():
+    result = {
+        "node_info": {"version": "xian-malachite/0.1.0"},
+        "sync_info": {"catching_up": "unknown"},
+        "signing": {"mode": "replica", "expected": False},
+        "validator_info": None,
+    }
+    replica = NodeStatus.from_status_response({"result": result})
+    assert replica.catching_up is None
+    assert replica.version == "xian-malachite/0.1.0"
+    assert replica.signing == result["signing"]
+    assert replica.validator_info is None
+    result.update(
+        signing={"mode": "remote", "expected": True},
+        validator_info={"address": "ABC", "voting_power": "12"},
+    )
+    validator = NodeStatus.from_status_response({"result": result})
+    assert validator.validator_info == result["validator_info"]
+    assert validator.signing == result["signing"]
+
+
 def test_xian_async_watch_blocks_yields_new_blocks_from_rpc() -> None:
     wallet = Wallet()
     client = XianAsync("http://node", wallet=wallet)
@@ -2497,7 +2523,7 @@ def test_watch_blocks_rejects_an_rpc_response_for_another_height() -> None:
     tip = NodeStatus.from_status_response(
         {"result": {"sync_info": {"latest_block_height": "16", "earliest_block_height": "12"}}}
     )
-    payload = {"result": {"block": {"header": {"height": "14"}}}}
+    payload = {"result": {"blocks": [{"block": {"header": {"height": "14"}}}]}}
 
     async def watch() -> None:
         async with client:
@@ -2545,65 +2571,79 @@ def test_xian_async_get_block_falls_back_to_live_rpc_when_index_is_missing() -> 
     live_query.assert_awaited_once_with(12)
 
 
-def test_xian_async_get_block_by_hash_falls_back_to_live_rpc_when_index_is_missing() -> None:
-    wallet = Wallet()
-    client = XianAsync("http://node", wallet=wallet)
-    live_block = IndexedBlock(
-        height=12,
-        block_hash="BLOCK-12",
-        tx_count=1,
-        app_hash="APP-12",
-        block_time_iso="2026-03-23T12:00:12Z",
-        raw={},
-    )
+def test_indexed_block_rejects_another_height():
+    client = XianAsync("http://node")
+    with patch.object(client, "_abci_query_value", AsyncMock(return_value={"height": 13})):
+        with pytest.raises(RpcError, match="returned height 13 for requested block 12"):
+            asyncio.run(client.get_block(12))
 
-    async def run_get_block() -> IndexedBlock | None:
-        try:
-            return await client.get_block_by_hash("BLOCK-12")
-        finally:
-            await client.close()
 
+def test_live_block_uses_finalized_hash_and_preserves_raw_block():
+    item = {
+        "block_id": {"hash": "AB" * 32},
+        "block": {
+            "header": {"height": "12", "app_hash": "01" * 32, "time": "now"},
+            "data": {"txs": ["AQ=="]},
+        },
+        "block_results": {"height": "12", "app_hash": base64.b64encode(b"\xab" * 32).decode()},
+    }
+    client = XianAsync("http://node", session=_FakeSession())
+    read = AsyncMock(return_value={"result": {"blocks": [item]}})
     with (
         patch.object(
             client,
             "_abci_query_value",
-            AsyncMock(side_effect=AbciError("Unknown query path: block_by_hash")),
-        ) as indexed_query,
-        patch.object(
-            client,
-            "_get_live_block_by_hash",
-            AsyncMock(return_value=live_block),
-        ) as live_query,
+            AsyncMock(side_effect=AbciError("Unknown query path: block")),
+        ),
+        patch.object(tr, "request_json_async", read),
     ):
-        block = asyncio.run(run_get_block())
+        block = asyncio.run(client.get_block(12))
+    assert read.await_args.args[1] == "http://node/committed_blocks?after_height=11&limit=1"
+    assert block.app_hash == "AB" * 32
+    assert block.raw["result"]["block"]["header"]["app_hash"] == "01" * 32
+    assert (block.height, block.tx_count, block.block_time_iso) == (12, 1, "now")
 
-    assert block == live_block
-    indexed_query.assert_awaited_once_with("/block_by_hash/BLOCK-12")
-    live_query.assert_awaited_once_with("BLOCK-12")
 
-
-@pytest.mark.parametrize("live", [False, True])
-def test_xian_async_get_block_by_hash_checks_the_returned_identity(live) -> None:
-    requested = "AB" * 32
-    unrelated = "CD" * 32
-    wrong_indexed_block = {"height": 12, "block_hash": unrelated}
-    wrong_live_block = {
-        "result": {
-            "block_id": {"hash": unrelated},
-            "block": {"header": {"height": "12"}, "data": {"txs": []}},
-        }
+@pytest.mark.parametrize(
+    "results",
+    [
+        {"height": "13", "app_hash": base64.b64encode(bytes(32)).decode()},
+        {"height": "12", "app_hash": "AQ=="},
+        {"height": "12", "app_hash": "!" + base64.b64encode(bytes(32)).decode()},
+    ],
+)
+def test_live_block_rejects_mismatched_or_invalid_results(results):
+    item = {
+        "block_id": {"hash": "AB" * 32},
+        "block": {"header": {"height": "12"}, "data": {"txs": []}},
+        "block_results": results,
     }
-    client = XianAsync(
-        "http://node", session=_FakeSession(get_responses=[_FakeResponse(wrong_live_block)])
+    client = XianAsync("http://node", session=_FakeSession())
+    with patch.object(
+        tr, "request_json_async", AsyncMock(return_value={"result": {"blocks": [item]}})
+    ):
+        with pytest.raises(RpcError):
+            asyncio.run(client._get_live_block(12))
+
+
+def test_live_read_at_tip_returns_none_but_rejects_malformed_pages():
+    client = XianAsync("http://node", session=_FakeSession())
+    read = AsyncMock(
+        side_effect=[{"result": {"blocks": []}}, {"result": {}}, {"result": {"blocks": [{}, {}]}}]
     )
-    indexed = (
-        AsyncMock(side_effect=AbciError("Unknown query path: block_by_hash"))
-        if live
-        else AsyncMock(return_value=wrong_indexed_block)
-    )
+    with patch.object(tr, "request_json_async", read):
+        assert asyncio.run(client._get_live_block(12)) is None
+        for _ in range(2):
+            with pytest.raises(RpcError, match="Invalid committed block"):
+                asyncio.run(client._get_live_block(12))
+
+
+def test_xian_async_get_block_by_hash_checks_the_returned_identity() -> None:
+    client = XianAsync("http://node")
+    indexed = AsyncMock(return_value={"height": 12, "block_hash": "CD" * 32})
     with patch.object(client, "_abci_query_value", indexed):
         with pytest.raises(RpcError, match="different block hash"):
-            asyncio.run(client.get_block_by_hash(requested))
+            asyncio.run(client.get_block_by_hash("AB" * 32))
 
 
 def test_well_formed_non_object_broadcast_preserves_submission_identity() -> None:
@@ -2622,12 +2662,7 @@ def test_well_formed_non_object_broadcast_preserves_submission_identity() -> Non
 
 
 def test_native_block_hash_lookup_explains_when_bds_is_required() -> None:
-    unavailable = {
-        "error": {"code": -32601, "message": "Method not found", "data": "block_by_hash"}
-    }
-    client = XianAsync(
-        "http://node", session=_FakeSession(get_responses=[_FakeResponse(unavailable)])
-    )
+    client = XianAsync("http://node", session=_FakeSession())
     with patch.object(
         client,
         "_abci_query_value",

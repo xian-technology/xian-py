@@ -366,6 +366,14 @@ assert artifact["vm_profile"] == "xian_vm_v2"
 To reproduce an archived V1 artifact, pass `vm_profile="xian_vm_v1"` to
 `compile_contract_artifact`.
 
+Use `get_node_status()` to inspect the Malachite version, signing telemetry,
+and active validator information. Check `get_bds_status().index_ready` separately
+from the node's sync state and the indexer's height lag.
+
+`get_block(height)` falls back to retained committed history when BDS is
+disabled. Both this path and `watch_blocks()` report the post-execution
+`app_hash` for the requested block. Lookup by hash requires BDS.
+
 Query BDS-backed history:
 
 ```python

@@ -1266,7 +1266,9 @@ class XianAsync:
             return None
         if not isinstance(payload, dict):
             raise XianException("Unexpected block payload")
-        return IndexedBlock.from_dict(payload)
+        block = IndexedBlock.from_dict(payload)
+        self._check_block_height(block.height, height)
+        return block
 
     async def get_block_by_hash(self, block_hash: str) -> IndexedBlock | None:
         normalized_hash = block_hash.upper().removeprefix("0X")
@@ -1275,14 +1277,16 @@ class XianAsync:
         except AbciError as exc:
             if not self._is_unknown_query_path_error(exc):
                 raise
-            block = await self._get_live_block_by_hash(normalized_hash)
-        else:
-            if payload is None:
-                return None
-            if not isinstance(payload, dict):
-                raise XianException("Unexpected block payload")
-            block = IndexedBlock.from_dict(payload)
-        if block is not None and (
+            raise RpcError(
+                "Block lookup by hash requires BDS on this node. Use block lookup by height.",
+                cause=exc,
+            ) from exc
+        if payload is None:
+            return None
+        if not isinstance(payload, dict):
+            raise XianException("Unexpected block payload")
+        block = IndexedBlock.from_dict(payload)
+        if (
             not isinstance(block.block_hash, str)
             or block.block_hash.upper().removeprefix("0X") != normalized_hash
         ):
@@ -1567,70 +1571,57 @@ class XianAsync:
         return "Unknown query path" in str(exc)
 
     @staticmethod
-    def _indexed_block_from_live_payload(payload: dict) -> IndexedBlock | None:
-        result = payload.get("result", {})
-        block = result.get("block")
-        if not isinstance(block, dict):
-            return None
-
-        header = block.get("header", {})
-        block_data = block.get("data", {})
-        raw_height = header.get("height")
+    def _finalized_hash(results: dict, height: int) -> str:
+        # The block header commits to the previous height's state.
+        if results.get("height") != str(height):
+            raise RpcError(f"Missing or mismatched execution results for block {height}")
         try:
-            block_height = int(raw_height) if raw_height is not None else None
-        except (TypeError, ValueError):
-            block_height = None
+            digest = b64decode(results.get("app_hash"), validate=True)
+        except (TypeError, ValueError) as exc:
+            raise RpcError(f"Invalid application hash for block {height}") from exc
+        if len(digest) != 32:
+            raise RpcError(f"Invalid application hash for block {height}")
+        return digest.hex().upper()
 
-        txs = block_data.get("txs") or []
+    @staticmethod
+    def _check_block_height(returned: int | str | None, height: int) -> None:
+        if str(returned) != str(height):
+            raise RpcError(
+                f"Node returned height {returned} for requested block {height}",
+                details={"requested_height": height, "returned_height": returned},
+            )
+
+    @classmethod
+    def _indexed_block_from_live_payload(cls, item: dict, height: int) -> IndexedBlock:
+        block = item["block"]
+        header = block["header"]
+        cls._check_block_height(header["height"], height)
         return IndexedBlock(
-            height=block_height,
-            block_hash=result.get("block_id", {}).get("hash"),
-            tx_count=len(txs),
-            app_hash=header.get("app_hash"),
+            height=height,
+            block_hash=item["block_id"]["hash"],
+            tx_count=len(block["data"]["txs"]),
+            app_hash=cls._finalized_hash(item["block_results"], height),
             block_time_iso=header.get("time"),
-            raw=payload,
+            raw={"result": item},
         )
 
     async def _get_live_block(self, height: int) -> IndexedBlock | None:
         payload = await self._retry_read(
             lambda: tr.request_json_async(
                 "GET",
-                f"{self.node_url}/block?height={height}",
+                f"{self.node_url}/committed_blocks?after_height={height - 1}&limit=1",
                 session=self.session,
                 raise_for_status=True,
             )
         )
-        if not isinstance(payload, dict):
-            raise XianException("Unexpected live block payload")
-
-        block = self._indexed_block_from_live_payload(payload)
-        if block is not None and block.height != height:
-            raise RpcError(
-                f"Node returned height {block.height} for requested block {height}",
-                details={"requested_height": height, "returned_height": block.height},
-            )
-        return block
-
-    async def _get_live_block_by_hash(self, block_hash: str) -> IndexedBlock | None:
-        payload = await self._retry_read(
-            lambda: tr.request_json_async(
-                "GET",
-                f"{self.node_url}/block_by_hash?hash=0x{block_hash}",
-                session=self.session,
-            )
-        )
-        error = payload.get("error")
-        if isinstance(error, dict):
-            if error.get("code") == -32601:
-                raise RpcError(
-                    "Block lookup by hash requires BDS on this node. Use block lookup by height.",
-                    details=error,
-                )
-            raise RpcError(
-                error.get("data") or error.get("message") or "Block lookup failed", details=error
-            )
-
-        return self._indexed_block_from_live_payload(payload)
+        try:
+            blocks = payload["result"]["blocks"]
+            if blocks == []:
+                return None
+            (item,) = blocks
+            return self._indexed_block_from_live_payload(item, height)
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise RpcError(f"Invalid committed block response for height {height}") from exc
 
     async def _receive_ws_json(
         self,
