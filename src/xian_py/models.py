@@ -516,6 +516,13 @@ class IndexedEvent:
 
 
 @dataclass(frozen=True)
+class IndexedEventPage:
+    items: list[IndexedEvent]
+    scanned_id: int
+    full: bool
+
+
+@dataclass(frozen=True)
 class DexCandle:
     source: str | None
     market_id: str | None

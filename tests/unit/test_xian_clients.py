@@ -4117,3 +4117,38 @@ def test_bad_event_filters_fail_before_connect(filters):
     with Xian("http://node", chain_id="test") as client:
         with pytest.raises((TypeError, ValueError)):
             next(client.watch_live_events("currency", "Transfer", filters=filters))
+
+
+def test_filtered_event_page_preserves_the_scan_cursor_and_never_falls_back():
+    async def run():
+        async with XianAsync("http://node") as client:
+            client._abci_query_value = AsyncMock(
+                side_effect=[
+                    {"items": [{"id": 2, "block_height": 1}], "scanned_id": 3, "full": True},
+                    {"items": [], "scanned_id": 5, "full": False},
+                    [{"id": 8}],
+                    AbciError("unsupported route"),
+                ]
+            )
+            client._graphql_list_events = AsyncMock()
+            fields = {"to": "alice/bob", "open": True}
+            page = await client.event_page(
+                "currency", "Transfer", filters=fields, limit=3, after_id=0
+            )
+            assert page.items[0].id == 2 and page.scanned_id == 3 and page.full
+            path = client._abci_query_value.await_args.args[0]
+            assert path.startswith("/event_page/") and path.endswith("/limit=3/after_id=0")
+            assert json.loads(bytes.fromhex(path.split("/")[2])) == [
+                "currency",
+                "Transfer",
+                {"to": "alice/bob", "open": "True"},
+            ]
+            page = await client.event_page("currency", "Transfer", filters=fields, after_id=3)
+            assert page.items == [] and page.scanned_id == 5 and not page.full
+            with pytest.raises(RpcError):
+                await client.event_page("currency", "Transfer", filters=fields)
+            with pytest.raises(AbciError):
+                await client.event_page("currency", "Transfer", filters=fields)
+            client._graphql_list_events.assert_not_awaited()
+
+    asyncio.run(run())

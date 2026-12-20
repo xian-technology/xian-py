@@ -32,7 +32,7 @@ from xian_py.config import (
     RetryEvent,
     XianClientConfig,
 )
-from xian_py.event_filters import EventFilters, build_event_query
+from xian_py.event_filters import EventFilters, build_event_query, event_fields
 from xian_py.exception import (
     AbciError,
     RpcError,
@@ -49,6 +49,7 @@ from xian_py.models import (
     DexCandlePage,
     IndexedBlock,
     IndexedEvent,
+    IndexedEventPage,
     IndexedTransaction,
     LiveEvent,
     NodeStatus,
@@ -65,6 +66,19 @@ from xian_py.wallet import Wallet
 _SIMULATION_DATETIME_RE = re.compile(
     r"(?<=:\s)(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?)(?=[,}])"
 )
+
+
+def _indexed_event_page(page: Any, after_id: int | None) -> IndexedEventPage:
+    if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+        raise RpcError("invalid indexed event page")
+    cursor = page.get("scanned_id")
+    if type(cursor) is not int or type(page.get("full")) is not bool:
+        raise RpcError("invalid event page cursor")
+    if after_id is not None and (cursor < after_id or (page["full"] and cursor == after_id)):
+        raise RpcError("event page cursor did not advance")
+    return IndexedEventPage(
+        [IndexedEvent.from_dict(item) for item in page["items"]], cursor, page["full"]
+    )
 
 
 def _require_executed(simulation: dict[str, Any]) -> dict[str, Any]:
@@ -1339,6 +1353,31 @@ class XianAsync:
         if payload is None:
             return []
         raise XianException("Unexpected event list payload")
+
+    async def event_page(
+        self,
+        contract: str,
+        event: str,
+        *,
+        filters: EventFilters | None = None,
+        limit: int = 100,
+        after_id: int | None = None,
+    ) -> IndexedEventPage:
+        """Scan one bounded BDS page. Without after_id, read the newest page."""
+        if not 1 <= limit <= 1000 or (after_id is not None and after_id < 0):
+            raise ValueError("invalid event page limit or cursor")
+        fields = event_fields(contract, event, filters)
+        selector = json.dumps(
+            [contract, event, fields], ensure_ascii=False, separators=(",", ":")
+        ).encode()
+        if len(selector) > 32768:
+            raise ValueError("event selector exceeds 32 KiB")
+        path = f"/event_page/{selector.hex()}/limit={limit}"
+        if after_id is not None:
+            path += f"/after_id={after_id}"
+        # Never retry with an unfiltered endpoint on unsupported nodes.
+        page = await self._abci_query_value(path)
+        return _indexed_event_page(page, after_id)
 
     async def list_events(
         self,
