@@ -9,7 +9,7 @@ from typing import Any, Awaitable, Callable, Generic, Sequence, TypeVar
 
 import aiohttp
 
-from xian_py._async_helpers import _build_event_query
+from xian_py.event_filters import build_event_query
 from xian_py.exception import TransportError, XianException
 from xian_py.models import IndexedEvent
 
@@ -252,7 +252,7 @@ class EventProjector(Generic[HydrationT]):
                     "jsonrpc": "2.0",
                     "method": "subscribe",
                     "id": subscription_id,
-                    "params": {"query": _build_event_query(contract, event)},
+                    "params": {"query": build_event_query(contract, event)},
                 }
             )
 

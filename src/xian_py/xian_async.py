@@ -15,7 +15,6 @@ from xian_runtime_types.encoding import decode, decode_wire_numbers, loads_wire_
 
 import xian_py.transaction as tr
 from xian_py._async_helpers import (
-    _build_event_query,
     _extract_matching_live_events,
     _graphql_event_node_to_dict,
     _rpc_graphql_url,
@@ -33,6 +32,7 @@ from xian_py.config import (
     RetryEvent,
     XianClientConfig,
 )
+from xian_py.event_filters import EventFilters, build_event_query
 from xian_py.exception import (
     AbciError,
     RpcError,
@@ -1623,11 +1623,9 @@ class XianAsync:
         self,
         ws: aiohttp.ClientWebSocketResponse,
         *,
-        contract: str,
-        event: str,
+        query: str,
     ) -> list[dict[str, Any]]:
         subscription_id = "xian-py-watch-events"
-        query = _build_event_query(contract, event)
         buffered: list[dict[str, Any]] = []
         await ws.send_json(
             {
@@ -1641,7 +1639,7 @@ class XianAsync:
         while True:
             payload = await self._receive_ws_json(ws)
             if "error" in payload:
-                raise XianException(
+                raise RpcError(
                     payload.get("error", {}).get("message") or "Node subscription failed",
                     details=payload,
                 )
@@ -1753,6 +1751,7 @@ class XianAsync:
             return
 
         ws_url = self._resolve_ws_url()
+        query = build_event_query(contract, event)
         websocket_started = False
 
         while True:
@@ -1762,11 +1761,7 @@ class XianAsync:
                     heartbeat=watcher.websocket_heartbeat_seconds,
                     receive_timeout=None,
                 ) as ws:
-                    buffered = await self._subscribe_txs(
-                        ws,
-                        contract=contract,
-                        event=event,
-                    )
+                    buffered = await self._subscribe_txs(ws, query=query)
                     websocket_started = True
 
                     async def wait_for_socket() -> None:
@@ -1814,8 +1809,12 @@ class XianAsync:
         contract: str,
         event: str,
         *,
+        filters: EventFilters | None = None,
         poll_interval_seconds: float | None = None,
     ) -> AsyncIterator[LiveEvent]:
+        """Yield matching LogEvents from the native WebSocket without replay."""
+        query = build_event_query(contract, event, filters)
+        filtered = bool(filters)
         watcher = self.config.watcher
         if poll_interval_seconds is None:
             poll_interval_seconds = watcher.poll_interval_seconds
@@ -1831,23 +1830,20 @@ class XianAsync:
                     heartbeat=watcher.websocket_heartbeat_seconds,
                     receive_timeout=None,
                 ) as ws:
-                    buffered = await self._subscribe_txs(
-                        ws,
-                        contract=contract,
-                        event=event,
-                    )
+                    buffered = await self._subscribe_txs(ws, query=query)
 
                     while True:
                         payload = buffered.pop(0) if buffered else await self._receive_ws_json(ws)
                         live_events = _extract_matching_live_events(
                             payload,
                             vm_profile=self.config.vm_profile,
+                            filtered=filtered,
                             contract=contract,
                             event=event,
                         )
                         for live_event in live_events:
                             yield live_event
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, RpcError):
                 raise
             except Exception:
                 await asyncio.sleep(poll_interval_seconds)

@@ -18,6 +18,7 @@ from xian_runtime_types.encoding import decode
 import xian_py.transaction as tr
 from xian_py._coercion import coerce_int as _coerce_int
 from xian_py.config import DEFAULT_VM_PROFILE
+from xian_py.exception import RpcError
 from xian_py.models import LiveEvent
 from xian_py.wallet import Wallet
 
@@ -63,15 +64,6 @@ def _rpc_graphql_url(url: str) -> str:
         resolved_path = f"{path}/graphql"
 
     return urlunsplit((scheme, parsed.netloc, resolved_path, "", ""))
-
-
-def _quote_query_value(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace("'", "\\'")
-    return f"'{escaped}'"
-
-
-def _build_event_query(contract: str, event: str) -> str:
-    return f"xian.event='Tx' AND {event}.contract={_quote_query_value(contract)}"
 
 
 def _decode_ws_tx_execution(payload: dict[str, Any], vm_profile: str) -> dict[str, Any] | None:
@@ -134,11 +126,24 @@ def _ws_tx_metadata(
     return tx_hash if isinstance(tx_hash, str) else None, block_height, tx_index
 
 
+def _matching_indexes(payload: dict[str, Any], count: int) -> set[int]:
+    tx = payload["result"]["data"]["value"]["TxResult"]
+    indexes = tx.get("matchedEventIndexes")
+    if (
+        not isinstance(indexes, list)
+        or not indexes
+        or any(type(i) is not int or not 0 <= i < count for i in indexes)
+    ):
+        raise RpcError("node omitted or returned invalid matching event indexes")
+    return set(indexes)
+
+
 def _extract_matching_live_events(
     payload: dict[str, Any],
     *,
     contract: str,
     event: str,
+    filtered: bool = False,
     vm_profile: str = DEFAULT_VM_PROFILE,
 ) -> list[LiveEvent]:
     execution = _decode_ws_tx_execution(payload, vm_profile)
@@ -149,8 +154,11 @@ def _extract_matching_live_events(
     if not isinstance(events, list):
         return []
 
+    selected = _matching_indexes(payload, len(events)) if filtered else None
     matched: list[LiveEvent] = []
     for event_index, item in enumerate(events):
+        if selected is not None and event_index not in selected:
+            continue
         if not isinstance(item, dict):
             continue
         item_contract = str(item.get("contract", ""))

@@ -4041,3 +4041,79 @@ def test_registry_queries_distinguish_absence_from_malformed_responses():
     ):
         with pytest.raises(AbciError):
             asyncio.run(query(response))
+
+
+def test_filtered_live_watcher_selects_one_emission_in_a_transaction():
+    payload = _ws_tx_payload(
+        {
+            "events": [
+                {"contract": "currency", "event": "Transfer", "data_indexed": {"to": recipient}}
+                for recipient in ("alice", "bob")
+            ]
+        }
+    )
+    payload["result"]["data"]["value"]["TxResult"]["matchedEventIndexes"] = [1]
+    socket = _FakeWebSocket([{"id": "xian-py-watch-events", "result": {}}, payload])
+    client = XianAsync("http://node", session=_FakeWebSocketSession(websocket=socket))
+
+    async def read():
+        async with client:
+            return await asyncio.wait_for(
+                anext(client.token().transfers().watch_live(filters={"to": "bob"})), 1
+            )
+
+    item = asyncio.run(read())
+    assert item.event_index == 1
+    assert item.data_indexed == {"to": "bob"}
+    assert (
+        socket.sent[0]["params"]["query"]
+        == "xian.event='Tx' AND Transfer.contract='currency' AND Transfer.to='bob'"
+    )
+
+
+def test_filtered_live_rejection_does_not_retry_or_deliver_unfiltered_events():
+    for reply in [
+        {"error": {"message": "unsupported event query", "code": -32602}},
+        _ws_tx_payload({"events": [{"contract": "currency", "event": "Transfer"}]}),
+    ]:
+        socket = _FakeWebSocket(
+            [{"id": "xian-py-watch-events", "result": {}}, reply] if "result" in reply else [reply]
+        )
+        session = _FakeWebSocketSession(websocket=socket)
+
+        async def read():
+            async with XianAsync("http://node", session=session) as client:
+                await asyncio.wait_for(
+                    anext(client.watch_live_events("currency", "Transfer", filters={"to": "bob"})),
+                    1,
+                )
+
+        with pytest.raises(RpcError):
+            asyncio.run(read())
+        assert len(socket.sent) == 1
+
+
+def test_sync_live_filter_escapes_values_and_supports_custom_names():
+    socket = _FakeWebSocket([{"error": {"code": -32602, "message": "invalid"}}])
+    with Xian("http://node", chain_id="test") as client:
+        client._async_client._session = _FakeWebSocketSession(websocket=socket)
+        with pytest.raises(RpcError):
+            next(
+                client.events("demo", "New Order").watch_live(
+                    filters={"contract": r"a' AND x\b", "a.b": True, "code": 42}
+                )
+            )
+    assert socket.sent[0]["params"]["query"] == (
+        "xian.event='Tx' AND 'New Order'.contract='demo'"
+        r" AND 'New Order'.'contract'='a\' AND x\\b' AND 'New Order'.'a.b'='True' AND 'New Order'.code='42'"
+    )
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [{"": 1}, {"a": 1, "b": 2, "c": 3, "d": 4}, {"x": None}, {"x": 1.2}, [], {"x": "x" * 33000}],
+)
+def test_bad_event_filters_fail_before_connect(filters):
+    with Xian("http://node", chain_id="test") as client:
+        with pytest.raises((TypeError, ValueError)):
+            next(client.watch_live_events("currency", "Transfer", filters=filters))

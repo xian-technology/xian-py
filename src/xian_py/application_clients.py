@@ -6,6 +6,7 @@ from typing import Any
 
 from xian_runtime_types.decimal import ContractingDecimal
 
+from xian_py.event_filters import EventFilters
 from xian_py.models import (
     IndexedEvent,
     StateEntry,
@@ -66,11 +67,13 @@ class AsyncEventClient:
     async def watch_live(
         self,
         *,
+        filters: EventFilters | None = None,
         poll_interval_seconds: float | None = None,
     ):
         async for item in self.client.watch_live_events(
             self.contract,
             self.event,
+            filters=filters,
             poll_interval_seconds=poll_interval_seconds,
         ):
             yield item
@@ -115,11 +118,13 @@ class EventClient:
     def watch_live(
         self,
         *,
+        filters: EventFilters | None = None,
         poll_interval_seconds: float | None = None,
     ):
         return self.client.watch_live_events(
             self.contract,
             self.event,
+            filters=filters,
             poll_interval_seconds=poll_interval_seconds,
         )
 

@@ -86,6 +86,13 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+Use `client.watch_live_events("currency", "Transfer", filters={"to": "bob"})`
+or `client.token().transfers().watch_live(filters={"to": "bob"})` for incoming
+transfers. The node checks up to three exact indexed fields on the same event.
+Pass strings, booleans, integers or exact decimals. Both sync and async
+iterators yield only the matching events and retain their receipt indexes.
+Use BDS for replay after a disconnect.
+
 The SDK derives the websocket endpoint from the RPC URL by default
 (`http://127.0.0.1:26657` → `ws://127.0.0.1:26657/websocket`). Override with
 `WatcherConfig(websocket_url="ws://rpc-host:26657/websocket")`.
