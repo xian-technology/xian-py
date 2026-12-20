@@ -2,7 +2,7 @@
 
 `xian-py` is the Python SDK for talking to Xian nodes from applications,
 workers, automation jobs, and operator tooling. It exposes a clean
-sync / async client surface over the Malachite node's CometBFT-compatible RPC
+sync / async client surface over the Malachite node's RPC
 and WebSocket, indexed BDS queries, and reusable projector primitives for
 building local read models.
 
@@ -283,13 +283,14 @@ the transaction pays for) and raise `SimulationError`, carrying the
 simulation's error text, instead of submitting a call whose simulation
 failed, which would fail on chain and pay its fee. xian-js uses the same rule.
 
-A "tx already exists in cache/mempool" response is reported as
+When the node reports `tx already exists in mempool` in the `mempool`
+codespace, the client returns
 `submitted=True, admission="unknown"`. It uses the local transaction hash
 when the RPC omits a usable hash. With `wait_for_tx=True`, a receipt for
 that hash sets `finalized` and reports execution while admission stays unknown.
 A sync/async broadcast the node refuses with a JSON-RPC error (for example
-"mempool is full" or "endpoint is closed while node is catching up", sent
-with HTTP 500) is reported as `submitted=False` and releases the automatic
+"transaction submission queue is full" or "consensus is catching up", sent
+with HTTP 503) is reported as `submitted=False` and releases the automatic
 nonce. The client keeps earlier admitted nonces allocated when it refreshes
 after a refusal. A lost response or commit broadcast error keeps the nonce
 reserved until the committed nonce reaches or passes it. Use the transaction
@@ -304,7 +305,7 @@ before sending again. A mismatched response leaves execution uncertain.
 When broadcasting signed bytes through the low-level RPC helpers, use
 `xian_py.transaction.classify_broadcast_response` to interpret a node's reply.
 For example, after a sync broadcast the classifier identifies CheckTx evidence,
-node refusals and cached duplicates without a receipt lookup.
+node refusals and duplicate submissions without a receipt lookup.
 
 Deploy a contract from source:
 

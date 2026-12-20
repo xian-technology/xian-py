@@ -828,7 +828,7 @@ def test_abci_query_async_sends_the_exact_path_over_http(state_key: str) -> None
     asyncio.run(scenario())
 
     query = urlsplit(raw_paths[0]).query
-    assert ";" not in query  # Go's url.ParseQuery rejects raw semicolons.
+    assert ";" not in query
     (quoted_path,) = parse_qs(query, keep_blank_values=True)["path"]
     assert json.loads(quoted_path) == path
 
@@ -837,21 +837,18 @@ def test_abci_query_async_sends_the_exact_path_over_http(state_key: str) -> None
     "broadcast_fn",
     [broadcast_tx_wait_async, broadcast_tx_nowait_async, broadcast_tx_commit_async],
 )
-def test_broadcast_returns_the_node_refusal_sent_with_http_500(broadcast_fn) -> None:
-    # CometBFT answers a refused broadcast (mempool full, catching up,
-    # duplicate in cache) with HTTP 500 and a JSON-RPC error body; that body
-    # is the node's answer, not a lost response.
+def test_broadcast_returns_the_node_refusal_sent_with_http_503(broadcast_fn) -> None:
     refusal = {
         "jsonrpc": "2.0",
         "id": -1,
         "error": {
-            "code": -32603,
-            "message": "Internal error",
-            "data": "tx already exists in cache",
+            "code": -32000,
+            "message": "Node unavailable",
+            "data": "transaction submission queue is full",
         },
     }
-    http_500 = aiohttp.ClientResponseError(MagicMock(), (), status=500)
-    fake_session = _FakeClientSession(post_responses=[_FakeResponse(refusal, error=http_500)])
+    http_503 = aiohttp.ClientResponseError(MagicMock(), (), status=503)
+    fake_session = _FakeClientSession(post_responses=[_FakeResponse(refusal, error=http_503)])
     prepared_tx = prepare_transaction(b'{"payload":{},"metadata":{}}')
 
     with patch("xian_py.transaction.aiohttp.ClientSession", return_value=fake_session):

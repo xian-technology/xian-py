@@ -156,7 +156,7 @@ def _ws_tx_payload(
     result: dict[str, object] = {
         "query": "tm.event='Tx'",
         "data": {
-            "type": "tendermint/event/Tx",
+            "type": "xian/event/Tx",
             "value": {
                 "TxResult": {
                     "height": height,
@@ -1056,7 +1056,7 @@ def test_xian_sync_and_async_send_tx_prepare_identical_submitted_bytes() -> None
     assert sync_result.tx_hash == broadcast_inputs[1].tx_hash
 
 
-def test_xian_async_send_tx_confirms_duplicate_cache_checktx_only_by_receipt() -> None:
+def test_xian_async_send_tx_confirms_duplicate_mempool_checktx_only_by_receipt() -> None:
     wallet = Wallet()
     client = XianAsync("http://node", chain_id="xian-local-1", wallet=wallet)
 
@@ -1085,9 +1085,10 @@ def test_xian_async_send_tx_confirms_duplicate_cache_checktx_only_by_receipt() -
             AsyncMock(
                 return_value={
                     "result": {
-                        "code": 32,
+                        "code": 1,
+                        "codespace": "mempool",
                         "hash": "abc123",
-                        "log": "tx already exists in cache",
+                        "log": "tx already exists in mempool",
                     }
                 }
             ),
@@ -1119,114 +1120,8 @@ def test_xian_async_send_tx_confirms_duplicate_cache_checktx_only_by_receipt() -
     assert wait_for_tx.await_args.args[0] == result.tx_hash
     assert result.submitted is True
     assert result.finalized is True
-    assert result.message == "tx already exists in cache"
+    assert result.message == "tx already exists in mempool"
     assert result.admission == "unknown"
-
-
-def test_xian_async_send_tx_reports_duplicate_cache_rpc_error_as_unresolved() -> None:
-    wallet = Wallet()
-    client = XianAsync("http://node", chain_id="xian-local-1", wallet=wallet)
-
-    async def run_send() -> TransactionSubmission:
-        try:
-            return await client.send_tx(
-                "currency",
-                "transfer",
-                {"amount": 1, "to": wallet.public_key},
-                chi=100,
-                wait_for_tx=False,
-            )
-        finally:
-            await client.close()
-
-    with patch.object(
-        tr,
-        "get_nonce_async",
-        AsyncMock(return_value=11),
-    ):
-        with patch.object(
-            tr,
-            "broadcast_tx_wait_async",
-            AsyncMock(
-                return_value={
-                    "error": {
-                        "data": "tx already exists in cache",
-                        "message": "broadcast failed",
-                    }
-                }
-            ),
-        ):
-            result = asyncio.run(run_send())
-
-    # The cache holds the tx, but admission is unproven until a receipt exists.
-    assert result.submitted is True
-    assert result.admission == "unknown"
-    assert result.finalized is False
-    assert result.message == "tx already exists in cache"
-    assert result.tx_hash is not None
-
-
-def test_xian_async_send_tx_waits_for_duplicate_cache_rpc_error_by_local_hash() -> None:
-    wallet = Wallet()
-    client = XianAsync("http://node", chain_id="xian-local-1", wallet=wallet)
-
-    async def run_send() -> TransactionSubmission:
-        try:
-            return await client.send_tx(
-                "currency",
-                "transfer",
-                {"amount": 1, "to": wallet.public_key},
-                chi=100,
-                wait_for_tx=True,
-                timeout_seconds=1.0,
-                poll_interval_seconds=0.0,
-            )
-        finally:
-            await client.close()
-
-    with patch.object(
-        tr,
-        "get_nonce_async",
-        AsyncMock(return_value=11),
-    ):
-        with patch.object(
-            tr,
-            "broadcast_tx_wait_async",
-            AsyncMock(
-                return_value={
-                    "error": {
-                        "data": "tx already exists in cache",
-                        "message": "broadcast failed",
-                    }
-                }
-            ),
-        ):
-            with patch.object(
-                client,
-                "wait_for_tx",
-                AsyncMock(
-                    return_value=TransactionReceipt.from_lookup(
-                        {
-                            "result": {
-                                "hash": "abc123",
-                                "height": "12",
-                                "index": 0,
-                                "tx_result": {
-                                    "code": 0,
-                                    "data": {"result": "ok"},
-                                },
-                            },
-                            "execution": {"result": "ok"},
-                        }
-                    )
-                ),
-            ) as wait_for_tx:
-                result = asyncio.run(run_send())
-
-    wait_for_tx.assert_awaited_once()
-    assert result.submitted is True
-    assert result.finalized is True
-    assert result.tx_hash is not None
 
 
 def test_xian_async_send_tx_wait_timeout_requires_nonce_reconciliation() -> None:
@@ -2827,7 +2722,7 @@ def test_xian_async_watch_events_uses_after_id_cursor() -> None:
     assert first_call.kwargs["limit"] == 2
 
 
-def test_xian_async_watch_events_uses_cometbft_websocket_for_live_tail() -> None:
+def test_xian_async_watch_events_uses_node_websocket_for_live_tail() -> None:
     wallet = Wallet()
     config = XianClientConfig(
         watcher=WatcherConfig(
@@ -3038,7 +2933,7 @@ def test_indexed_watcher_keeps_polling_after_websocket_disconnect() -> None:
     assert [call.kwargs["after_id"] for call in read.await_args_list] == [10, 11, 11]
 
 
-def test_xian_async_watch_live_events_uses_cometbft_websocket_without_bds() -> None:
+def test_xian_async_watch_live_events_uses_node_websocket_without_bds() -> None:
     wallet = Wallet()
     config = XianClientConfig(
         watcher=WatcherConfig(
@@ -3834,15 +3729,18 @@ def test_v1_get_state_preserves_versioned_set_member_types(nested):
         (
             "checktx",
             "broadcast_tx_wait_async",
-            {"result": {"code": 19, "log": "tx already exists in cache"}},
+            {"result": {"code": 1, "codespace": "mempool", "log": "tx already exists in mempool"}},
         ),
-        ("async", "broadcast_tx_nowait_async", {"error": {"data": "tx already exists in mempool"}}),
         (
             "commit",
             "broadcast_tx_commit_async",
             {
                 "result": {
-                    "check_tx": {"code": 19, "log": "tx already exists in cache"},
+                    "check_tx": {
+                        "code": 1,
+                        "codespace": "mempool",
+                        "log": "tx already exists in mempool",
+                    },
                     "height": "0",
                 }
             },
@@ -4043,6 +3941,12 @@ def _send_checktx(client: XianAsync, broadcast: AsyncMock, **kwargs) -> Transact
         ({"code": 0x1_0000_0000}, True, "unknown", "CheckTx outcome unavailable"),
         ({}, True, "unknown", "CheckTx outcome unavailable"),
         ({"code": 1, "codespace": "mempool"}, False, "unknown", None),
+        (
+            {"code": 1, "codespace": "xian", "log": "tx already exists in mempool"},
+            True,
+            "rejected",
+            "tx already exists in mempool",
+        ),
     ],
 )
 def test_xian_async_send_tx_checktx_mode_reports_admission_and_rejection_log(

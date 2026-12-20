@@ -15,7 +15,7 @@ from xian_runtime_types.encoding import decode, decode_wire_numbers, loads_wire_
 
 import xian_py.transaction as tr
 from xian_py._async_helpers import (
-    _build_cometbft_event_query,
+    _build_event_query,
     _extract_matching_live_events,
     _graphql_event_node_to_dict,
     _rpc_graphql_url,
@@ -110,8 +110,7 @@ def _failure_message(execution: Any, tx_result: dict[str, Any]) -> Any:
 
 
 def _tx_lookup_error(tx_hash: str, error: dict[str, Any]) -> Exception:
-    """The exception for a ``/tx`` error answer: CometBFT reports a hash in
-    no committed block as ``tx (<HASH>) not found`` (rpc/core/tx.go)."""
+    """Distinguish a missing transaction from a node error."""
     message = error.get("data") or error.get("message") or "RPC error"
     if re.fullmatch(r"tx \([0-9A-Fa-f]+\) not found", str(message)):
         return TxNotFoundError(message, details={"tx_hash": tx_hash, **error})
@@ -186,7 +185,7 @@ class XianAsync:
             await self._session.close()
         self._session = None
 
-    def _resolve_cometbft_ws_url(self) -> str:
+    def _resolve_ws_url(self) -> str:
         websocket_url = self.config.watcher.websocket_url
         if websocket_url is None:
             websocket_url = self.node_url
@@ -1166,11 +1165,7 @@ class XianAsync:
         )
 
     async def get_chain_id(self) -> str:
-        """Retrieve the chain id the node runs (``/status`` ``node_info.network``).
-
-        ``/genesis`` would also carry it, but CometBFT refuses that document
-        above 16 MiB, which a genesis with migrated balances can reach.
-        """
+        """Read the chain ID from the node status."""
         status = await self.get_node_status()
         if not status.network:
             raise RpcError("node status did not include node_info.network", details=status.raw)
@@ -1614,7 +1609,7 @@ class XianAsync:
                 continue
             if msg.type == aiohttp.WSMsgType.ERROR:
                 raise TransportError(
-                    "CometBFT websocket error",
+                    "Node WebSocket error",
                     cause=ws.exception(),
                 )
             if msg.type in (
@@ -1622,9 +1617,9 @@ class XianAsync:
                 aiohttp.WSMsgType.CLOSING,
                 aiohttp.WSMsgType.CLOSED,
             ):
-                raise TransportError("CometBFT websocket closed")
+                raise TransportError("Node WebSocket closed")
 
-    async def _subscribe_cometbft_txs(
+    async def _subscribe_txs(
         self,
         ws: aiohttp.ClientWebSocketResponse,
         *,
@@ -1632,7 +1627,7 @@ class XianAsync:
         event: str,
     ) -> list[dict[str, Any]]:
         subscription_id = "xian-py-watch-events"
-        query = _build_cometbft_event_query(contract, event)
+        query = _build_event_query(contract, event)
         buffered: list[dict[str, Any]] = []
         await ws.send_json(
             {
@@ -1647,7 +1642,7 @@ class XianAsync:
             payload = await self._receive_ws_json(ws)
             if "error" in payload:
                 raise XianException(
-                    payload.get("error", {}).get("message") or "CometBFT subscription failed",
+                    payload.get("error", {}).get("message") or "Node subscription failed",
                     details=payload,
                 )
             if payload.get("id") == subscription_id:
@@ -1757,7 +1752,7 @@ class XianAsync:
                 yield item
             return
 
-        ws_url = self._resolve_cometbft_ws_url()
+        ws_url = self._resolve_ws_url()
         websocket_started = False
 
         while True:
@@ -1767,7 +1762,7 @@ class XianAsync:
                     heartbeat=watcher.websocket_heartbeat_seconds,
                     receive_timeout=None,
                 ) as ws:
-                    buffered = await self._subscribe_cometbft_txs(
+                    buffered = await self._subscribe_txs(
                         ws,
                         contract=contract,
                         event=event,
@@ -1827,7 +1822,7 @@ class XianAsync:
         if poll_interval_seconds <= 0:
             raise ValueError("poll_interval_seconds must be > 0")
 
-        ws_url = self._resolve_cometbft_ws_url()
+        ws_url = self._resolve_ws_url()
 
         while True:
             try:
@@ -1836,7 +1831,7 @@ class XianAsync:
                     heartbeat=watcher.websocket_heartbeat_seconds,
                     receive_timeout=None,
                 ) as ws:
-                    buffered = await self._subscribe_cometbft_txs(
+                    buffered = await self._subscribe_txs(
                         ws,
                         contract=contract,
                         event=event,

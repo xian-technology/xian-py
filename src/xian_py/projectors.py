@@ -9,6 +9,7 @@ from typing import Any, Awaitable, Callable, Generic, Sequence, TypeVar
 
 import aiohttp
 
+from xian_py._async_helpers import _build_event_query
 from xian_py.exception import TransportError, XianException
 from xian_py.models import IndexedEvent
 
@@ -137,15 +138,6 @@ ErrorCallback = Callable[
 ]
 
 
-def _quote_cometbft_query_value(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace("'", "\\'")
-    return f"'{escaped}'"
-
-
-def _build_cometbft_event_query(contract: str, event: str) -> str:
-    return f"tm.event='Tx' AND {event}.contract={_quote_cometbft_query_value(contract)}"
-
-
 async def _maybe_await(value: Any) -> Any:
     if inspect.isawaitable(value):
         return await value
@@ -237,7 +229,7 @@ class EventProjector(Generic[HydrationT]):
                 continue
             if msg.type == aiohttp.WSMsgType.ERROR:
                 raise TransportError(
-                    "CometBFT websocket error",
+                    "Node WebSocket error",
                     cause=ws.exception(),
                 )
             if msg.type in (
@@ -245,7 +237,7 @@ class EventProjector(Generic[HydrationT]):
                 aiohttp.WSMsgType.CLOSING,
                 aiohttp.WSMsgType.CLOSED,
             ):
-                raise TransportError("CometBFT websocket closed")
+                raise TransportError("Node WebSocket closed")
 
     async def _subscribe_live_wakeup_sources(
         self,
@@ -260,7 +252,7 @@ class EventProjector(Generic[HydrationT]):
                     "jsonrpc": "2.0",
                     "method": "subscribe",
                     "id": subscription_id,
-                    "params": {"query": _build_cometbft_event_query(contract, event)},
+                    "params": {"query": _build_event_query(contract, event)},
                 }
             )
 
@@ -268,7 +260,7 @@ class EventProjector(Generic[HydrationT]):
                 payload = await self._receive_ws_json(ws)
                 if "error" in payload:
                     raise XianException(
-                        payload.get("error", {}).get("message") or "CometBFT subscription failed",
+                        payload.get("error", {}).get("message") or "Node subscription failed",
                         details=payload,
                     )
                 if payload.get("id") == subscription_id:
@@ -283,7 +275,7 @@ class EventProjector(Generic[HydrationT]):
         if self._watcher_mode() == "poll":
             return
 
-        resolve_ws_url = getattr(self.client, "_resolve_cometbft_ws_url", None)
+        resolve_ws_url = getattr(self.client, "_resolve_ws_url", None)
         if not callable(resolve_ws_url):
             return
 
@@ -311,7 +303,7 @@ class EventProjector(Generic[HydrationT]):
                         if "error" in payload:
                             raise XianException(
                                 payload.get("error", {}).get("message")
-                                or "CometBFT subscription failed",
+                                or "Node subscription failed",
                                 details=payload,
                             )
                         self._signal_live_wakeup(queue)

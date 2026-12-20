@@ -1,11 +1,4 @@
-"""Chain id and transaction lookups against CometBFT's real RPC answers.
-
-The fake session answers like a CometBFT 0.40.0 node: URI-handler errors come
-back as HTTP 500 with a JSON-RPC error body (rpc/jsonrpc/server/
-http_uri_handler.go), ``/genesis`` refuses documents above 16 MiB
-(rpc/core/net.go) and ``/tx`` answers ``tx (<HASH>) not found`` for a hash
-that is in no committed block (rpc/core/tx.go).
-"""
+"""Chain ID and transaction lookups against Malachite RPC responses."""
 
 import asyncio
 import json
@@ -19,17 +12,8 @@ from xian_py.transaction import prepare_transaction
 from xian_py.xian_async import XianAsync
 
 CHAIN_ID = "xian-launch-1"
-UNKNOWN_HASH = "AB12"
+UNKNOWN_HASH = "AB12" * 16
 
-GENESIS_TOO_LARGE = {
-    "jsonrpc": "2.0",
-    "id": -1,
-    "error": {
-        "code": -32603,
-        "message": "Internal error",
-        "data": "genesis response is large, please use the genesis_chunked API instead",
-    },
-}
 STATUS = {
     "jsonrpc": "2.0",
     "id": -1,
@@ -47,18 +31,18 @@ TX_NOT_FOUND = {
         "data": f"tx ({UNKNOWN_HASH}) not found",
     },
 }
-TX_INDEXING_DISABLED = {
+TX_BACKEND_FAILURE = {
     "jsonrpc": "2.0",
     "id": -1,
     "error": {
         "code": -32603,
         "message": "Internal error",
-        "data": "transaction indexing is disabled",
+        "data": "node backend request failed",
     },
 }
 
 
-class _CometResponse:
+class _NodeResponse:
     def __init__(self, status: int, payload: dict):
         self.status = status
         self.payload = payload
@@ -77,7 +61,7 @@ class _CometResponse:
             raise RuntimeError(f"HTTP {self.status}")
 
 
-class _CometSession:
+class _NodeSession:
     """Answers by URL path; records every path it was asked for."""
 
     def __init__(self, routes: dict[str, tuple[int, dict]]):
@@ -85,18 +69,18 @@ class _CometSession:
         self.paths: list[str] = []
         self.closed = False
 
-    def request(self, method: str, url: str, **kwargs) -> _CometResponse:
+    def request(self, method: str, url: str, **kwargs) -> _NodeResponse:
         path = urlsplit(url).path
         self.paths.append(path)
         status, payload = self.routes[path]
-        return _CometResponse(status, payload)
+        return _NodeResponse(status, payload)
 
     async def close(self) -> None:
         self.closed = True
 
 
-def _node(**extra: tuple[int, dict]) -> _CometSession:
-    return _CometSession({"/genesis": (500, GENESIS_TOO_LARGE), "/status": (200, STATUS), **extra})
+def _node(**extra: tuple[int, dict]) -> _NodeSession:
+    return _NodeSession({"/status": (200, STATUS), **extra})
 
 
 def _run(coro_factory):
@@ -106,7 +90,7 @@ def _run(coro_factory):
     return asyncio.run(runner())
 
 
-def test_chain_id_comes_from_status_when_genesis_is_too_large() -> None:
+def test_chain_id_comes_from_status_and_is_cached() -> None:
     session = _node()
 
     async def lookup():
@@ -120,7 +104,7 @@ def test_chain_id_comes_from_status_when_genesis_is_too_large() -> None:
 
 
 def test_unknown_transaction_is_not_found_not_failed() -> None:
-    session = _node(**{"/tx": (500, TX_NOT_FOUND)})
+    session = _node(**{"/tx": (200, TX_NOT_FOUND)})
 
     async def lookup():
         client = XianAsync("http://node", chain_id=CHAIN_ID, session=session)
@@ -132,20 +116,20 @@ def test_unknown_transaction_is_not_found_not_failed() -> None:
 
 
 def test_other_tx_lookup_errors_are_rpc_errors() -> None:
-    session = _node(**{"/tx": (500, TX_INDEXING_DISABLED)})
+    session = _node(**{"/tx": (200, TX_BACKEND_FAILURE)})
 
     async def lookup():
         client = XianAsync("http://node", chain_id=CHAIN_ID, session=session)
         return await client.get_tx(UNKNOWN_HASH)
 
-    with pytest.raises(RpcError, match="transaction indexing is disabled") as caught:
+    with pytest.raises(RpcError, match="node backend request failed") as caught:
         _run(lookup)
     assert not isinstance(caught.value, TxNotFoundError)
 
 
 def test_a_tx_lookup_error_without_data_reports_its_message() -> None:
     error = {"jsonrpc": "2.0", "id": -1, "error": {"code": -32603, "message": "Internal error"}}
-    session = _node(**{"/tx": (500, error)})
+    session = _node(**{"/tx": (200, error)})
 
     async def lookup():
         client = XianAsync("http://node", chain_id=CHAIN_ID, session=session)

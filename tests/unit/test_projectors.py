@@ -138,7 +138,7 @@ class LiveWakeupClient(FakeEventClient):
             return list(self._responses.pop(0))
         return []
 
-    def _resolve_cometbft_ws_url(self) -> str:
+    def _resolve_ws_url(self) -> str:
         return "ws://rpc.example:26657/websocket"
 
 

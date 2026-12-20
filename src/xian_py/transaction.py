@@ -42,8 +42,6 @@ from xian_py.formatting import check_format_of_payload, format_dictionary
 from xian_py.models import TransactionAdmission
 from xian_py.wallet import Wallet
 
-_DUPLICATE_TX_RE = re.compile(r"tx already exists in (?:cache|mempool)", re.IGNORECASE)
-
 
 @dataclass(frozen=True)
 class BroadcastOutcome:
@@ -68,20 +66,6 @@ def has_execution_outcome(height: Any, tx_result: dict[str, Any]) -> bool:
     )
 
 
-def _duplicate_tx_log(
-    error: dict[str, Any], result: dict[str, Any], check_tx: dict[str, Any]
-) -> str | None:
-    for message in (
-        error.get("data"),
-        error.get("message"),
-        result.get("log"),
-        check_tx.get("log"),
-    ):
-        if isinstance(message, str) and _DUPLICATE_TX_RE.search(message):
-            return message
-    return None
-
-
 def _classify_check_tx(check_tx: dict[str, Any], tx_hash: str | None) -> BroadcastOutcome:
     code = check_tx.get("code")
     log = check_tx.get("log")
@@ -89,7 +73,10 @@ def _classify_check_tx(check_tx: dict[str, Any], tx_hash: str | None) -> Broadca
         return BroadcastOutcome(True, "unknown", log or "CheckTx outcome unavailable", tx_hash)
     if check_tx.get("codespace") == "mempool":
         # Malachite wraps node-level refusals in a CheckTx-shaped response.
-        return BroadcastOutcome(code == 0, "unknown", log, tx_hash)
+        duplicate = code == 1 and log == "tx already exists in mempool"
+        return BroadcastOutcome(
+            code == 0 or duplicate, "unknown", log, tx_hash, duplicate=duplicate
+        )
     if code == 0:
         return BroadcastOutcome(True, "accepted", tx_hash=tx_hash)
     return BroadcastOutcome(True, "rejected", log or "CheckTx failed", tx_hash)
@@ -104,9 +91,6 @@ def classify_broadcast_response(
     hash_value = result.get("hash")
     tx_hash = hash_value if isinstance(hash_value, str) else None
     check_tx = _rpc_object(result.get("check_tx"))
-    duplicate = _duplicate_tx_log(error, result, check_tx)
-    if duplicate is not None:
-        return BroadcastOutcome(True, "unknown", duplicate, tx_hash, duplicate=True)
     if "error" in data:
         message = error.get("data") or error.get("message") or "RPC error"
         if mode == "commit":
@@ -543,8 +527,8 @@ async def _post_transaction(
 ) -> dict:
     """POST the exact transaction bytes and return the node's JSON-RPC answer.
 
-    A refusal (mempool full, catching up, duplicate in cache) arrives with
-    HTTP 500 and a JSON-RPC error body: that body is the node's answer.
+    The node can report a full submission queue with HTTP 503. Preserve
+    the JSON-RPC error body so the caller can classify the refusal.
     """
     prepared_tx = prepare_transaction(tx)
     raw = prepared_tx.submitted_bytes

@@ -65,13 +65,13 @@ def _rpc_graphql_url(url: str) -> str:
     return urlunsplit((scheme, parsed.netloc, resolved_path, "", ""))
 
 
-def _quote_cometbft_query_value(value: str) -> str:
+def _quote_query_value(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace("'", "\\'")
     return f"'{escaped}'"
 
 
-def _build_cometbft_event_query(contract: str, event: str) -> str:
-    return f"tm.event='Tx' AND {event}.contract={_quote_cometbft_query_value(contract)}"
+def _build_event_query(contract: str, event: str) -> str:
+    return f"tm.event='Tx' AND {event}.contract={_quote_query_value(contract)}"
 
 
 def _decode_ws_tx_execution(payload: dict[str, Any], vm_profile: str) -> dict[str, Any] | None:

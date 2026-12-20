@@ -78,7 +78,7 @@ def test_receipt_timeout_exposes_prepared_identity_for_an_explicit_nonce():
 @pytest.mark.parametrize(
     ("refused", "admission"),
     [
-        ({"error": {"data": "endpoint is closed while node is catching up"}}, "unknown"),
+        ({"error": {"data": "consensus is catching up"}}, "unknown"),
         ({"result": {"code": 1, "log": "CheckTx refused the retry"}}, "rejected"),
     ],
 )
@@ -325,8 +325,8 @@ def test_receipt_polling_retries_block_until_actual_execution_results_exist(
 @pytest.mark.parametrize(
     "refusal",
     [
-        "endpoint is closed while node is catching up",
-        "mempool is full: number of txs 5000 (max: 5000), total txs bytes 1 (max: 1073741824)",
+        "consensus is catching up",
+        "transaction submission queue is full",
     ],
 )
 @pytest.mark.parametrize(
@@ -334,10 +334,10 @@ def test_receipt_polling_retries_block_until_actual_execution_results_exist(
     [("checktx", "broadcast_tx_wait_async"), ("async", "broadcast_tx_nowait_async")],
 )
 def test_node_refusal_rpc_error_releases_the_automatic_nonce(refusal, mode, broadcaster):
-    # CometBFT answers a sync/async broadcast the mempool refused with a
+    # The node answers a sync/async broadcast it refused with a
     # JSON-RPC error: the transaction was never admitted, so the nonce is
     # free again once the node recovers (no hash to reconcile).
-    refused = {"error": {"code": -32603, "message": "Internal error", "data": refusal}}
+    refused = {"error": {"code": -32000, "message": "Node unavailable", "data": refusal}}
 
     async def scenario():
         async with XianAsync("http://unused", chain_id="local") as client:
