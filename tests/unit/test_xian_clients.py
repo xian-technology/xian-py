@@ -154,7 +154,7 @@ def _ws_tx_payload(
 ) -> dict:
     resolved_tx_hash = tx_hash or execution.get("hash")
     result: dict[str, object] = {
-        "query": "tm.event='Tx'",
+        "query": "xian.event='Tx'",
         "data": {
             "type": "xian/event/Tx",
             "value": {
@@ -2788,7 +2788,7 @@ def test_xian_async_watch_events_uses_node_websocket_for_live_tail() -> None:
         "jsonrpc": "2.0",
         "method": "subscribe",
         "id": "xian-py-watch-events",
-        "params": {"query": "tm.event='Tx' AND Transfer.contract='currency'"},
+        "params": {"query": "xian.event='Tx' AND Transfer.contract='currency'"},
     }
 
 

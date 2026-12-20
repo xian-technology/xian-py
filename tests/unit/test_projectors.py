@@ -299,7 +299,7 @@ class TestEventProjector(unittest.IsolatedAsyncioTestCase):
         websocket = _FakeWebSocket(
             [
                 {"jsonrpc": "2.0", "id": "xian-py-projector-0", "result": {}},
-                {"jsonrpc": "2.0", "result": {"query": "tm.event='Tx'"}},
+                {"jsonrpc": "2.0", "result": {"query": "xian.event='Tx'"}},
             ]
         )
         event_sources = [EventSource("currency", "Transfer")]
@@ -344,7 +344,7 @@ class TestEventProjector(unittest.IsolatedAsyncioTestCase):
                 "jsonrpc": "2.0",
                 "method": "subscribe",
                 "id": "xian-py-projector-0",
-                "params": {"query": "tm.event='Tx' AND Transfer.contract='currency'"},
+                "params": {"query": "xian.event='Tx' AND Transfer.contract='currency'"},
             }
         ]
 
@@ -355,7 +355,7 @@ class TestEventProjector(unittest.IsolatedAsyncioTestCase):
         websocket = _FakeWebSocket(
             [
                 {"jsonrpc": "2.0", "id": "xian-py-projector-0", "result": {}},
-                {"jsonrpc": "2.0", "result": {"query": "tm.event='Tx'"}},
+                {"jsonrpc": "2.0", "result": {"query": "xian.event='Tx'"}},
             ]
         )
         event_sources = [EventSource("currency", "Transfer")]
@@ -452,6 +452,6 @@ class TestEventProjector(unittest.IsolatedAsyncioTestCase):
                 "jsonrpc": "2.0",
                 "method": "subscribe",
                 "id": "xian-py-projector-0",
-                "params": {"query": "tm.event='Tx' AND Transfer.contract='currency'"},
+                "params": {"query": "xian.event='Tx' AND Transfer.contract='currency'"},
             }
         ]
