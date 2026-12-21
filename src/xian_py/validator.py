@@ -4,7 +4,6 @@ from enum import Enum, auto
 
 class XianStandard(Enum):
     XSC001 = auto()
-    # XSC002 = auto()  # Future standards
 
 
 class ValidatorBase(ast.NodeVisitor):
