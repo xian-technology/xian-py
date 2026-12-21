@@ -20,6 +20,7 @@ from xian_py._async_helpers import (
     _rpc_graphql_url,
     _rpc_ws_url,
     _validate_xian_wallet,
+    receive_ws_json,
 )
 from xian_py.application_clients import (
     AsyncContractClient,
@@ -1623,32 +1624,6 @@ class XianAsync:
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             raise RpcError(f"Invalid committed block response for height {height}") from exc
 
-    async def _receive_ws_json(
-        self,
-        ws: aiohttp.ClientWebSocketResponse,
-    ) -> dict[str, Any]:
-        while True:
-            msg = await ws.receive()
-            if msg.type == aiohttp.WSMsgType.TEXT:
-                try:
-                    payload = json.loads(msg.data)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(payload, dict):
-                    return payload
-                continue
-            if msg.type == aiohttp.WSMsgType.ERROR:
-                raise TransportError(
-                    "Node WebSocket error",
-                    cause=ws.exception(),
-                )
-            if msg.type in (
-                aiohttp.WSMsgType.CLOSE,
-                aiohttp.WSMsgType.CLOSING,
-                aiohttp.WSMsgType.CLOSED,
-            ):
-                raise TransportError("Node WebSocket closed")
-
     async def _subscribe_txs(
         self,
         ws: aiohttp.ClientWebSocketResponse,
@@ -1667,7 +1642,7 @@ class XianAsync:
         )
 
         while True:
-            payload = await self._receive_ws_json(ws)
+            payload = await receive_ws_json(ws)
             if "error" in payload:
                 raise RpcError(
                     payload.get("error", {}).get("message") or "Node subscription failed",
@@ -1800,7 +1775,7 @@ class XianAsync:
                             return
                         try:
                             async with asyncio.timeout(poll_interval_seconds):
-                                await self._receive_ws_json(ws)
+                                await receive_ws_json(ws)
                         except TimeoutError:
                             pass
 
@@ -1863,7 +1838,7 @@ class XianAsync:
                     buffered = await self._subscribe_txs(ws, query=query)
 
                     while True:
-                        payload = buffered.pop(0) if buffered else await self._receive_ws_json(ws)
+                        payload = buffered.pop(0) if buffered else await receive_ws_json(ws)
                         live_events = _extract_matching_live_events(
                             payload,
                             vm_profile=self.config.vm_profile,

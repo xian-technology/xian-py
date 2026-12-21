@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import json
 import sqlite3
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Generic, Sequence, TypeVar
 
 import aiohttp
 
+from xian_py._async_helpers import receive_ws_json
 from xian_py.event_filters import build_event_query
-from xian_py.exception import TransportError, XianException
+from xian_py.exception import XianException
 from xian_py.models import IndexedEvent
 
 HydrationT = TypeVar("HydrationT")
@@ -213,32 +213,6 @@ class EventProjector(Generic[HydrationT]):
         except asyncio.QueueFull:
             pass
 
-    @staticmethod
-    async def _receive_ws_json(
-        ws: aiohttp.ClientWebSocketResponse,
-    ) -> dict[str, Any]:
-        while True:
-            msg = await ws.receive()
-            if msg.type == aiohttp.WSMsgType.TEXT:
-                try:
-                    payload = json.loads(msg.data)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(payload, dict):
-                    return payload
-                continue
-            if msg.type == aiohttp.WSMsgType.ERROR:
-                raise TransportError(
-                    "Node WebSocket error",
-                    cause=ws.exception(),
-                )
-            if msg.type in (
-                aiohttp.WSMsgType.CLOSE,
-                aiohttp.WSMsgType.CLOSING,
-                aiohttp.WSMsgType.CLOSED,
-            ):
-                raise TransportError("Node WebSocket closed")
-
     async def _subscribe_live_wakeup_sources(
         self,
         ws: aiohttp.ClientWebSocketResponse,
@@ -257,7 +231,7 @@ class EventProjector(Generic[HydrationT]):
             )
 
             while True:
-                payload = await self._receive_ws_json(ws)
+                payload = await receive_ws_json(ws)
                 if "error" in payload:
                     raise XianException(
                         payload.get("error", {}).get("message") or "Node subscription failed",
@@ -299,7 +273,7 @@ class EventProjector(Generic[HydrationT]):
                         queue=queue,
                     )
                     while True:
-                        payload = await self._receive_ws_json(ws)
+                        payload = await receive_ws_json(ws)
                         if "error" in payload:
                             raise XianException(
                                 payload.get("error", {}).get("message")

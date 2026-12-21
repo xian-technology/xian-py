@@ -13,12 +13,13 @@ import json
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+import aiohttp
 from xian_runtime_types.encoding import decode
 
 import xian_py.transaction as tr
 from xian_py._coercion import coerce_int as _coerce_int
 from xian_py.config import DEFAULT_VM_PROFILE
-from xian_py.exception import RpcError
+from xian_py.exception import RpcError, TransportError
 from xian_py.models import LiveEvent
 from xian_py.wallet import Wallet
 
@@ -224,3 +225,28 @@ def _validate_xian_wallet(wallet: Any) -> None:
             "wallet must expose an Ed25519 Xian account; use xian_py.Wallet "
             "or an equivalent signer with an Ed25519 public_key"
         )
+
+
+async def receive_ws_json(ws: aiohttp.ClientWebSocketResponse) -> dict[str, Any]:
+    """The next JSON object from a node WebSocket; other frames are skipped."""
+    while True:
+        msg = await ws.receive()
+        if msg.type == aiohttp.WSMsgType.TEXT:
+            try:
+                payload = json.loads(msg.data)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(payload, dict):
+                return payload
+            continue
+        if msg.type == aiohttp.WSMsgType.ERROR:
+            raise TransportError(
+                "Node WebSocket error",
+                cause=ws.exception(),
+            )
+        if msg.type in (
+            aiohttp.WSMsgType.CLOSE,
+            aiohttp.WSMsgType.CLOSING,
+            aiohttp.WSMsgType.CLOSED,
+        ):
+            raise TransportError("Node WebSocket closed")
