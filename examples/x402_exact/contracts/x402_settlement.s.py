@@ -1,6 +1,11 @@
 payments = Hash()
 
-TOKEN_TRANSFER_INTERFACE = [
+TOKEN_INTERFACE = [
+    importlib.Func(
+        "permit",
+        args=("owner", "spender", "amount", "deadline", "nonce", "signature", "context"),
+    ),
+    importlib.Func("balance_of", args=("address",)),
     importlib.Func("transfer_from", args=("amount", "to", "main_account")),
 ]
 
@@ -27,12 +32,11 @@ def parse_time(value: str):
     return datetime.datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
 
 
-def require_token(token_contract: str):
-    assert importlib.exists(token_contract), "Token contract does not exist."
-    assert importlib.enforce_interface(token_contract, TOKEN_TRANSFER_INTERFACE), (
-        "Token contract does not satisfy the x402 transfer interface."
+@export
+def supports_token(token_contract: str):
+    return importlib.exists(token_contract) and importlib.enforce_interface(
+        token_contract, TOKEN_INTERFACE
     )
-    return importlib.import_module(token_contract)
 
 
 def field_hash(value: str):
@@ -95,13 +99,12 @@ def settle(
     network: str = "",
     settlement_contract: str = "con_x402_settlement",
 ):
-    assert token_contract == "currency", "Native XIAN required."
     assert x402_version == 2, "Unsupported x402 version."
     assert scheme == "exact", "Unsupported x402 scheme."
     assert network == "xian:" + chain_id, "Payment is for a different network."
     assert settlement_contract == ctx.this, "Wrong settlement contract."
     assert payment_id != "", "payment_id is required."
-    assert payments[payment_id] is None, "Payment has already been settled."
+    assert payments[token_contract, payment_id] is None, "Payment has already been settled."
     assert amount > 0, "Payment amount must be positive."
     assert amount_text == str(amount), "Payment amount text mismatch."
 
@@ -121,7 +124,21 @@ def settle(
         deadline=str(deadline_time),
         settlement_contract=settlement_contract,
     )
-    token = require_token(token_contract)
+    assert supports_token(token_contract), "Token must support XSC-006 and delegated transfers."
+    token = importlib.import_module(token_contract)
+    # Reserve this token's ID before calling out. A failed payment rolls back the record.
+    payments[token_contract, payment_id] = {
+        "payer": payer,
+        "pay_to": pay_to,
+        "token_contract": token_contract,
+        "amount": amount,
+        "amount_text": amount_text,
+        "resource": resource,
+        "facilitator": ctx.caller,
+    }
+
+    payer_before = token.balance_of(address=payer)
+    payee_before = token.balance_of(address=pay_to)
     token.permit(
         owner=payer,
         spender=ctx.this,
@@ -132,16 +149,8 @@ def settle(
         context=payment_msg,
     )
     token.transfer_from(amount=amount, to=pay_to, main_account=payer)
-
-    payments[payment_id] = {
-        "payer": payer,
-        "pay_to": pay_to,
-        "token_contract": token_contract,
-        "amount": amount,
-        "amount_text": amount_text,
-        "resource": resource,
-        "facilitator": ctx.caller,
-    }
+    assert payer_before - token.balance_of(address=payer) == amount, "Incorrect payment amount."
+    assert token.balance_of(address=pay_to) - payee_before == amount, "Incorrect payment amount."
 
     PaymentSettledEvent(
         {

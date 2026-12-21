@@ -32,7 +32,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Xian x402 Paid API Example",
-    description="Protected API resource that charges through native Xian x402 exact payments.",
+    description="Protected API resource that charges through XSC-006 exact payments.",
     lifespan=lifespan,
 )
 
@@ -60,7 +60,9 @@ async def paid_data(request: Request) -> JSONResponse:
         )
 
     payload = XianX402PaymentPayload.from_header(payment_header)
-    cached = app.state.cache.get(payload.payment_id)
+    # Only an exact retry under the same seller terms may reuse a receipt.
+    cache_key = (requirement.to_payment_required_header(), payload)
+    cached = app.state.cache.get(cache_key)
     if cached is not None:
         return JSONResponse(
             cached["body"],
@@ -91,9 +93,10 @@ async def paid_data(request: Request) -> JSONResponse:
         "message": "paid Xian x402 response",
         "payment_id": payload.payment_id,
         "payer": payload.payer,
+        "asset": payload.asset,
         "tx_hash": settlement.transaction,
     }
-    app.state.cache[payload.payment_id] = {
+    app.state.cache[cache_key] = {
         "body": body,
         "headers": headers,
     }

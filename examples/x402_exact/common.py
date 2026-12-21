@@ -95,7 +95,7 @@ def build_requirement(
         pay_to=pay_to(seller),
         resource=resource,
         settlement_contract=contract_name(),
-        description="Native Xian x402 exact payment",
+        description="Xian x402 exact payment",
     )
 
 

@@ -142,8 +142,8 @@ class XianX402PaymentRequirement:
         if self.scheme != "exact":
             raise ValueError("Milestone 1 only supports exact x402 payments.")
         chain_id_from_xian_network(self.network)
-        if not self.asset:
-            raise ValueError("asset is required.")
+        if not isinstance(self.asset, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", self.asset):
+            raise ValueError("asset must be a token contract name.")
         if not self.pay_to:
             raise ValueError("pay_to is required.")
         if not self.resource:
@@ -395,8 +395,7 @@ def sign_xian_x402_payment(
     deadline: str | datetime | None = None,
     permit_nonce: int = 0,
 ) -> XianX402PaymentPayload:
-    if requirement.asset != "currency":
-        raise ValueError("Native x402 settlement requires currency.")
+    """Sign for the exact token specified by the buyer. This offline step cannot inspect its code."""
     if not isinstance(wallet, HybridWallet):
         raise ValueError("An active hybrid account is required for payments.")
     if wallet.chain_id != chain_id_from_xian_network(requirement.network):
@@ -449,6 +448,7 @@ def verify_xian_x402_payment(
     account_record: dict | None,
     now: datetime | None = None,
 ) -> XianX402VerificationResult:
+    """Verify terms and the account proof offline. The facilitator also checks token support."""
     expected = {
         "x402_version": requirement.x402_version,
         "scheme": requirement.scheme,
@@ -544,6 +544,14 @@ def _settlement_outcome(submission: Any, *, wait_for_tx: bool | None) -> tuple[b
     return False, submission.message
 
 
+async def supports_x402_token(
+    client: Any, *, asset: str, settlement_contract: str = DEFAULT_SETTLEMENT_CONTRACT
+) -> bool:
+    """Ask the settlement contract whether the token exposes the required methods."""
+    result = await client.call(settlement_contract, "supports_token", {"token_contract": asset})
+    return result is True
+
+
 class XianX402Facilitator:
     def __init__(
         self,
@@ -562,7 +570,19 @@ class XianX402Facilitator:
                 valid=False, payment_id=payload.payment_id, error="Invalid payer account."
             )
         record = await self.client.get_state("_accounts", "records", payload.payer)
-        return verify_xian_x402_payment(payload, self.requirement, account_record=record)
+        checked = verify_xian_x402_payment(payload, self.requirement, account_record=record)
+        if not checked.valid:
+            return checked
+        if not await supports_x402_token(
+            self.client, asset=payload.asset, settlement_contract=payload.settlement_contract
+        ):
+            return XianX402VerificationResult(
+                valid=False,
+                payer=payload.payer,
+                payment_id=payload.payment_id,
+                error="Token must support XSC-006 and delegated transfers.",
+            )
+        return checked
 
     async def settle(
         self,

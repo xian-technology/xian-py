@@ -545,7 +545,7 @@ with Xian("http://127.0.0.1:26657", config=config) as client:
     submitting transactions.
   - `projectors.py` — reusable polling, ordering, and checkpoint primitives.
   - `models.py` — typed transaction, event, block, and status models.
-  - `x402.py` — native-Xian x402 exact-payment helpers.
+  - `x402.py` — x402 exact-payment helpers for XSC-006 tokens.
 - `examples/` — service, worker, and reference-app examples built on the SDK
   (`credits_ledger/`, `registry_approval/`, `workflow_backend/`,
   `x402_exact/`, `fastapi_service.py`, `event_worker.py`, `admin_job.py`).
@@ -565,8 +565,9 @@ with Xian("http://127.0.0.1:26657", config=config) as client:
   matters more than replayable cursors
 - use thin helper clients for common patterns: contract, token, event, and
   state-key access
-- sign, verify, settle, and retry native-Xian x402 exact-payment requests;
-  `x402_request` only signs options within the caller's required chain,
+- sign, verify, settle and retry x402 exact payments in `currency` or another
+  XSC-006 token. Use `supports_x402_token` to check the interface before
+  signing. `x402_request` only signs offers matching the requested chain,
   token, settlement contract and maximum amount
 - build SQLite-backed read models with the shared projector primitives, using
   WebSocket wakeups and BDS cursor reconciliation

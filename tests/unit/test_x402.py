@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -355,6 +356,10 @@ class _FakeClient:
         self.wallet = wallet
         self.fake_contract = _FakeContract(receipt)
 
+    async def call(self, contract, function, kwargs):
+        assert (contract, function) == ("con_x402_settlement", "supports_token")
+        return kwargs["token_contract"] in {"currency", "con_shop"}
+
     def contract(self, name: str) -> _FakeContract:
         assert name == "con_x402_settlement"
         return self.fake_contract
@@ -377,9 +382,10 @@ def test_facilitator_settlement_reports_the_failed_receipt_message() -> None:
     assert (result.success, result.transaction, result.error) == (False, "tx-x402", "Out of chi.")
 
 
-def test_facilitator_settlement_forwards_the_settlement_call() -> None:
+@pytest.mark.parametrize("asset", ["currency", "con_shop"])
+def test_facilitator_settlement_forwards_the_settlement_call(asset) -> None:
     wallet = _wallet()
-    requirement = _requirement()
+    requirement = replace(_requirement(), asset=asset)
     payload = sign_xian_x402_payment(
         requirement,
         wallet,
@@ -395,6 +401,7 @@ def test_facilitator_settlement_forwards_the_settlement_call() -> None:
     assert result.transaction == "tx-x402"
     function, kwargs = client.fake_contract.calls[0]
     assert function == "settle"
+    assert kwargs["token_contract"] == result.asset == asset
     assert kwargs["settlement_contract"] == "con_x402_settlement"
     assert kwargs["permit_nonce"] == payload.permit_nonce
 
@@ -566,9 +573,34 @@ def test_x402_payment_expectation_rejects_payloads_without_options() -> None:
             expectation.select(payload)
 
 
-def test_reject_unsupported_asset_before_signing():
-    with pytest.raises(ValueError, match="currency"):
-        sign_xian_x402_payment(replace(_requirement(), asset="con_other"), _wallet())
+def test_facilitator_rejects_plain_token_before_submission():
+    wallet = _wallet()
+    required = replace(_requirement(), asset="con_plain")
+    client = _FakeClient(wallet)
+    signed = sign_xian_x402_payment(required, wallet)
+    result = asyncio.run(XianX402Facilitator(client=client, requirement=required).settle(signed))
+    assert not result.success and "XSC-006" in result.error
+    assert client.fake_contract.calls == []
+
+
+def test_replacing_token_invalidates_a_payment_even_for_equal_terms():
+    wallet = _wallet()
+    required = replace(_requirement(), asset="con_shop")
+    signed = sign_xian_x402_payment(required, wallet, permit_nonce=7)
+    assert verify_xian_x402_payment(signed, required, account_record=wallet.public_record).valid
+    changed = replace(signed, asset="currency")
+    assert not verify_xian_x402_payment(
+        changed, _requirement(), account_record=wallet.public_record
+    ).valid
+
+
+def test_x402_request_selects_only_the_requested_token():
+    signed, call = _serve_payment_required([_accepts(), _accepts(asset="con_shop")])
+    response = asyncio.run(
+        call(wallet=_wallet(), permit_nonce=7, **dict(_EXPECTED, asset="con_shop"))
+    )
+    assert response.status == 200
+    assert [(p.asset, p.permit_nonce) for p in signed] == [("con_shop", 7)]
 
 
 def test_facilitator_rejects_malformed_payer_before_lookup():
@@ -582,3 +614,42 @@ def test_facilitator_rejects_malformed_payer_before_lookup():
 def test_missing_account_proof_is_rejected():
     with pytest.raises(ValueError, match="accountProof"):
         XianX402PaymentPayload.from_dict({"paymentId": "pay_1234567890abcdef"})
+
+
+def test_seller_retries_only_the_same_payment_and_terms(monkeypatch):
+    pytest.importorskip("fastapi")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from examples.x402_exact import paid_api_service as service
+    from xian_py import PAYMENT_SIGNATURE_HEADER
+
+    wallet = _wallet()
+    required = replace(_requirement(), asset="con_shop")
+    signed = sign_xian_x402_payment(required, wallet)
+    client = _FakeClient(wallet)
+    monkeypatch.setattr(
+        service.app.state, "wallet", SimpleNamespace(public_key="seller"), raising=False
+    )
+    monkeypatch.setattr(service.app.state, "client", client, raising=False)
+    monkeypatch.setattr(service.app.state, "cache", {}, raising=False)
+    monkeypatch.setattr(service, "build_requirement", lambda **kw: required)
+
+    def pay(payload):
+        request = SimpleNamespace(
+            url=required.resource, headers={PAYMENT_SIGNATURE_HEADER: payload.to_header()}
+        )
+        return asyncio.run(service.paid_data(request)).status_code
+
+    assert pay(signed) == pay(signed) == 200
+    assert pay(replace(signed, asset="currency")) == 402
+    assert len(client.fake_contract.calls) == 1
+    required = replace(required, asset="currency")
+    assert pay(signed) == 402
+    second = sign_xian_x402_payment(required, wallet, payment_id=signed.payment_id)
+    assert pay(second) == 200
+    assert len(client.fake_contract.calls) == 2
+
+
+@pytest.mark.parametrize("name", ["shop:coin", "con shop", "SHOP", "con_shop.balance"])
+def test_requirement_requires_a_token_contract_name(name):
+    with pytest.raises(ValueError, match="asset"):
+        replace(_requirement(), asset=name)
