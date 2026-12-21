@@ -21,6 +21,7 @@ from xian_accounts.hybrid import (
     PublicKeys,
     account_address,
     backend,
+    contract_proof_payload,
     enrollment_transcript,
     exact_dict,
     hex_bytes,
@@ -29,7 +30,7 @@ from xian_accounts.hybrid import (
 )
 
 from xian_py.config import DEFAULT_VM_PROFILE
-from xian_py.permits import construct_permit_message, contract_proof_payload
+from xian_py.permits import construct_permit_message
 from xian_py.transaction import (
     canonical_json,
     normalize_transaction_payload,
@@ -250,7 +251,8 @@ class HybridWallet:
             nonce=nonce,
             context=context,
         )
-        return self._sign_payload(contract_proof_payload(self.public_key, message)).hex()
+        payload = contract_proof_payload(token_contract, self.public_key, message)
+        return self._sign_payload(payload, "contract_proof").hex()
 
     def sign_approval(self, proposal_id: str) -> str:
         """Approve exactly one wallet proposal digest in its own signature domain."""

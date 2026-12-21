@@ -10,7 +10,7 @@ pytest.importorskip("cryptography")
 
 from xian_accounts.hybrid import AccountRecord, verify
 
-from xian_py import Wallet, Xian
+from xian_py import MAX_RESPONSE_BYTES, Wallet, Xian
 from xian_py.hybrid import AccountTransitionDraft, HybridWallet, decrypt_backup, encrypt_backup
 from xian_py.transaction import canonical_json, create_tx, prepare_transaction
 
@@ -287,6 +287,7 @@ def test_binary_native_payment_post_and_decode():
             "POST",
             "http://node/broadcast_tx_sync",
             session=None,
+            max_response_bytes=MAX_RESPONSE_BYTES,
             request_kwargs={
                 "headers": {"Content-Type": "application/octet-stream"},
                 "data": expected,

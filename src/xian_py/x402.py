@@ -10,20 +10,27 @@ from decimal import Decimal
 from typing import Any
 
 import aiohttp
-from xian_accounts.hybrid import AUTH_BYTES, AccountRecord, hex_bytes, verify
+from xian_accounts.hybrid import (
+    AUTH_BYTES,
+    AccountRecord,
+    contract_proof_payload,
+    hex_bytes,
+    verify,
+)
 
+from xian_py.config import MAX_RESPONSE_BYTES, MAX_X402_CHALLENGE_BYTES
 from xian_py.hybrid import HybridWallet
 from xian_py.models import TransactionSubmission
 from xian_py.permits import (
     canonical_amount,
     construct_permit_message,
-    contract_proof_payload,
     field_digest,
     normalize_contract_time,
 )
 from xian_py.permits import (
     canonical_permit_amount as canonical_permit_amount,
 )
+from xian_py.transaction import read_limited_body
 
 PAYMENT_REQUIRED_HEADER = "PAYMENT-REQUIRED"
 PAYMENT_SIGNATURE_HEADER = "PAYMENT-SIGNATURE"
@@ -524,8 +531,9 @@ def verify_xian_x402_payment(
         valid = verify(
             record.active,
             record.epoch,
-            contract_proof_payload(payload.payer, permit_msg),
+            contract_proof_payload(payload.asset, payload.payer, permit_msg),
             hex_bytes(payload.signature, AUTH_BYTES),
+            role="contract_proof",
         )
     except (ValueError, TypeError):
         valid = False
@@ -707,6 +715,7 @@ async def x402_request(
     permit_nonce: int = 0,
     session: aiohttp.ClientSession | None = None,
     headers: dict[str, str] | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
     **request_kwargs: Any,
 ) -> XianX402HTTPResponse:
     """Request ``url`` and pay a 402 challenge only within the caller's stated terms.
@@ -714,7 +723,9 @@ async def x402_request(
     The server chooses the payment option, so the buyer must name the chain,
     token, settlement contract (the permit spender) and maximum amount it
     accepts; ``pay_to`` optionally pins the recipient. Options outside those
-    terms are never signed.
+    terms are never signed. A 402 challenge body over
+    ``MAX_X402_CHALLENGE_BYTES`` and a resource body over ``max_response_bytes``
+    raise ``ResponseTooLargeError``.
     """
     expectation = XianX402PaymentExpectation(
         chain_id=chain_id,
@@ -735,8 +746,11 @@ async def x402_request(
             headers=request_headers,
             **request_kwargs,
         ) as response:
-            body = await response.read()
-            if response.status != 402:
+            challenge = response.status == 402
+            body = await read_limited_body(
+                response, MAX_X402_CHALLENGE_BYTES if challenge else max_response_bytes
+            )
+            if not challenge:
                 return XianX402HTTPResponse(
                     status=response.status,
                     headers=dict(response.headers),
@@ -761,7 +775,7 @@ async def x402_request(
             headers=retry_headers,
             **request_kwargs,
         ) as retry_response:
-            retry_body = await retry_response.read()
+            retry_body = await read_limited_body(retry_response, max_response_bytes)
             payment_response = _decode_optional_header(
                 retry_response.headers, PAYMENT_RESPONSE_HEADER
             )

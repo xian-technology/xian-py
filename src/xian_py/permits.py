@@ -3,7 +3,6 @@
 import hashlib
 from datetime import datetime, timezone
 
-from xian_accounts.hybrid import hex_bytes
 from xian_runtime_types.decimal import canonical_fixed
 
 XIAN_PERMIT_MESSAGE_TAG = "xian-permit-v3"
@@ -62,7 +61,3 @@ def construct_permit_message(
         context,
     )
     return XIAN_PERMIT_MESSAGE_TAG + ":" + ":".join(field_digest(field) for field in fields)
-
-
-def contract_proof_payload(owner: str, message: str) -> bytes:
-    return b"XIAN-CONTRACT-PROOF\0\x01" + hex_bytes(owner, 32) + message.encode("utf-8")
