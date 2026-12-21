@@ -519,6 +519,13 @@ with Xian("http://127.0.0.1:26657", config=config) as client:
     print(client.get_chain_id())
 ```
 
+The client refuses an RPC, BDS or GraphQL response body larger than
+`TransportConfig.max_response_bytes` (default `MAX_RESPONSE_BYTES`, 32 MiB)
+with `ResponseTooLargeError`, a `TransportError`. It stops reading at the
+limit, also for chunked bodies without a length. `x402_request` reads a 402
+challenge body up to `MAX_X402_CHALLENGE_BYTES` (64 KiB) and the paid resource
+up to its `max_response_bytes` argument (default 32 MiB).
+
 ## Principles
 
 - **One mental model, two clients.** Sync and async clients stay aligned, so

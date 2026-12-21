@@ -6,6 +6,7 @@ from base64 import b64encode
 from urllib.parse import urlsplit
 
 import pytest
+from _http_fakes import FakeJsonBody
 
 from xian_py.exception import RpcError, TxNotFoundError
 from xian_py.transaction import prepare_transaction
@@ -42,7 +43,7 @@ TX_BACKEND_FAILURE = {
 }
 
 
-class _NodeResponse:
+class _NodeResponse(FakeJsonBody):
     def __init__(self, status: int, payload: dict):
         self.status = status
         self.payload = payload
@@ -52,9 +53,6 @@ class _NodeResponse:
 
     async def __aexit__(self, exc_type, exc, tb):
         return False
-
-    async def json(self) -> dict:
-        return self.payload
 
     def raise_for_status(self) -> None:
         if self.status >= 400:

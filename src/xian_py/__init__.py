@@ -12,6 +12,8 @@ from xian_py.application_clients import (
 )
 from xian_py.chi import CHI_ESTIMATE_MARGIN, MAX_TX_CHI, chi_to_supply
 from xian_py.config import (
+    MAX_RESPONSE_BYTES,
+    MAX_X402_CHALLENGE_BYTES,
     RetryEvent,
     RetryPolicy,
     SubmissionConfig,
@@ -22,6 +24,7 @@ from xian_py.config import (
 from xian_py.exception import (
     AbciError,
     NonceReservationError,
+    ResponseTooLargeError,
     RpcError,
     SimulationError,
     TransactionError,
@@ -97,7 +100,9 @@ from xian_py.xian_async import XianAsync
 __all__ = [
     "AbciError",
     "CHI_ESTIMATE_MARGIN",
+    "MAX_RESPONSE_BYTES",
     "MAX_TX_CHI",
+    "MAX_X402_CHALLENGE_BYTES",
     "NonceReservationError",
     "AsyncContractClient",
     "AsyncEventClient",
@@ -125,6 +130,7 @@ __all__ = [
     "PAYMENT_REQUIRED_HEADER",
     "PAYMENT_RESPONSE_HEADER",
     "PAYMENT_SIGNATURE_HEADER",
+    "ResponseTooLargeError",
     "RpcError",
     "RetryPolicy",
     "RetryEvent",

@@ -9,10 +9,12 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
+from _http_fakes import FakeJsonBody
 from xian_runtime_types.decimal import ContractingDecimal
 
 import xian_py.transaction as tr
 from xian_py.config import (
+    MAX_RESPONSE_BYTES,
     RetryEvent,
     RetryPolicy,
     SubmissionConfig,
@@ -207,7 +209,7 @@ def _graphql_event_node(
     }
 
 
-class _FakeResponse:
+class _FakeResponse(FakeJsonBody):
     def __init__(self, payload: dict):
         self.payload = payload
 
@@ -216,9 +218,6 @@ class _FakeResponse:
 
     async def __aexit__(self, exc_type, exc, tb):
         return False
-
-    async def json(self) -> dict:
-        return self.payload
 
     def raise_for_status(self) -> None:
         return None
@@ -334,6 +333,7 @@ def test_xian_async_send_tx_populates_chain_id_nonce_and_chi() -> None:
         "http://node",
         wallet.public_key,
         session=ANY,
+        max_response_bytes=MAX_RESPONSE_BYTES,
     )
     simulate_tx_async.assert_awaited_once()
     create_payload = create_tx.call_args.args[0]
@@ -743,6 +743,7 @@ def test_xian_async_send_tx_reserves_nonces_locally_for_concurrent_calls() -> No
         "http://node",
         wallet.public_key,
         session=ANY,
+        max_response_bytes=MAX_RESPONSE_BYTES,
     )
     assert sorted(observed_nonces) == [7, 8]
 
@@ -937,8 +938,10 @@ def test_xian_async_send_tx_recovers_receipt_after_broadcast_timeout() -> None:
         submitted_tx: tr.PreparedTransaction,
         *,
         session: object,
+        max_response_bytes: int,
     ) -> dict:
         assert session is not None
+        assert max_response_bytes == MAX_RESPONSE_BYTES
         broadcast_inputs.append(submitted_tx)
         raise TransportError("Timeout on reading data from socket")
 
@@ -1012,8 +1015,10 @@ def test_xian_sync_and_async_send_tx_prepare_identical_submitted_bytes() -> None
         submitted_tx: tr.PreparedTransaction,
         *,
         session: object,
+        max_response_bytes: int,
     ) -> dict:
         assert session is not None
+        assert max_response_bytes == MAX_RESPONSE_BYTES
         broadcast_inputs.append(submitted_tx)
         return {"result": {"code": 0, "hash": submitted_tx.tx_hash}}
 

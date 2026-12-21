@@ -28,9 +28,10 @@ from xian_accounts.hybrid import (
 from xian_runtime_types.encoding import decode, encode_wire, loads_wire_json
 from xian_runtime_types.numeric_wire import SAFE_INTEGER
 
-from xian_py.config import DEFAULT_VM_PROFILE
+from xian_py.config import DEFAULT_VM_PROFILE, MAX_RESPONSE_BYTES
 from xian_py.exception import (
     AbciError,
+    ResponseTooLargeError,
     RpcError,
     SimulationError,
     TransactionError,
@@ -217,6 +218,26 @@ def decode_dict(encoded_dict: str, *, vm_profile: str = DEFAULT_VM_PROFILE) -> d
     return _load_contract_json(decoded_tx, vm_profile)
 
 
+_READ_CHUNK_BYTES = 64 * 1024
+
+
+async def read_limited_body(response: Any, limit: int) -> bytes:
+    """Read a response body, refusing it as soon as it passes ``limit`` bytes.
+
+    A declared ``Content-Length`` over the limit is refused before reading; a
+    chunked or undeclared body is read in chunks and abandoned at the limit.
+    """
+    url = str(response.url)
+    if (response.content_length or 0) > limit:
+        raise ResponseTooLargeError(limit, url=url)
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(_READ_CHUNK_BYTES):
+        body += chunk
+        if len(body) > limit:
+            raise ResponseTooLargeError(limit, url=url)
+    return bytes(body)
+
+
 async def request_json_async(
     method: str,
     url: str,
@@ -224,6 +245,7 @@ async def request_json_async(
     session: aiohttp.ClientSession | None = None,
     raise_for_status: bool = False,
     request_kwargs: dict[str, Any] | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> dict[str, Any]:
     if session is None:
         async with aiohttp.ClientSession() as owned_session:
@@ -233,6 +255,7 @@ async def request_json_async(
                 session=owned_session,
                 raise_for_status=raise_for_status,
                 request_kwargs=request_kwargs,
+                max_response_bytes=max_response_bytes,
             )
 
     request_kwargs = dict(request_kwargs or {})
@@ -246,7 +269,7 @@ async def request_json_async(
         async with request_context as response:
             if raise_for_status and hasattr(response, "raise_for_status"):
                 response.raise_for_status()
-            payload = await response.json()
+            payload = json.loads(await read_limited_body(response, max_response_bytes))
             if not isinstance(payload, dict):
                 raise TransportError("Expected a JSON object in the RPC response")
             return payload
@@ -261,6 +284,7 @@ async def abci_query_async(
     path: str,
     *,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> dict[str, Any]:
     # Percent-encode delimiters such as + & # % ; so the node receives this exact path.
     quoted_path = quote(json.dumps(path, ensure_ascii=False), safe='/:=,"')
@@ -270,6 +294,7 @@ async def abci_query_async(
             "POST",
             f"{node_url.rstrip('/')}/",
             session=session,
+            max_response_bytes=max_response_bytes,
             raise_for_status=True,
             request_kwargs={
                 "json": {
@@ -285,6 +310,7 @@ async def abci_query_async(
             "POST",
             f"{node_url}/abci_query?path={quoted_path}",
             session=session,
+            max_response_bytes=max_response_bytes,
             raise_for_status=True,
         )
     if "error" in data:
@@ -311,6 +337,7 @@ async def get_nonce_async(
     address: str,
     *,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> int:
     """
     Return next nonce for given address
@@ -323,6 +350,7 @@ async def get_nonce_async(
             node_url,
             f"/get_next_nonce/{address}",
             session=session,
+            max_response_bytes=max_response_bytes,
         )
     except XianException:
         raise
@@ -351,6 +379,7 @@ async def get_tx_async(
     *,
     vm_profile: str = DEFAULT_VM_PROFILE,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> dict:
     """
     Return transaction either with encoded or decoded content
@@ -364,6 +393,7 @@ async def get_tx_async(
             "GET",
             f"{node_url}/tx?hash=0x{tx_hash}",
             session=session,
+            max_response_bytes=max_response_bytes,
         )
     except XianException:
         raise
@@ -416,6 +446,7 @@ async def simulate_tx_async(
     payload: dict,
     *,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
     vm_profile: str = DEFAULT_VM_PROFILE,
 ) -> dict:
     """Estimate the amount of chi a tx will cost"""
@@ -426,6 +457,7 @@ async def simulate_tx_async(
             node_url,
             f"/simulate_tx/{encoded}",
             session=session,
+            max_response_bytes=max_response_bytes,
         )
     except AbciError as e:
         raise SimulationError(str(e), cause=e, details=e.details) from e
@@ -447,11 +479,13 @@ async def get_status_async(
     node_url: str,
     *,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> dict[str, Any]:
     return await request_json_async(
         "GET",
         f"{node_url}/status",
         session=session,
+        max_response_bytes=max_response_bytes,
     )
 
 
@@ -460,11 +494,13 @@ async def get_block_async(
     height: int,
     *,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> dict[str, Any]:
     return await request_json_async(
         "GET",
         f"{node_url}/block?height={height}",
         session=session,
+        max_response_bytes=max_response_bytes,
     )
 
 
@@ -473,11 +509,13 @@ async def get_block_results_async(
     height: int,
     *,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> dict[str, Any]:
     return await request_json_async(
         "GET",
         f"{node_url}/block_results?height={height}",
         session=session,
+        max_response_bytes=max_response_bytes,
     )
 
 
@@ -529,6 +567,7 @@ async def _post_transaction(
     endpoint: str,
     tx: TransactionInput,
     session: aiohttp.ClientSession | None,
+    max_response_bytes: int,
 ) -> dict:
     """POST the exact transaction bytes and return the node's JSON-RPC answer.
 
@@ -556,6 +595,7 @@ async def _post_transaction(
             "POST",
             f"{node_url.rstrip('/')}/{endpoint if binary else ''}",
             session=session,
+            max_response_bytes=max_response_bytes,
             request_kwargs=request,
         )
     except XianException:
@@ -578,6 +618,7 @@ async def broadcast_tx_commit_async(
     tx: TransactionInput,
     *,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> dict:
     """
     DO NOT USE IN PRODUCTION - ONLY FOR TESTS IN DEVELOPMENT!
@@ -587,7 +628,7 @@ async def broadcast_tx_commit_async(
     :param tx: Transaction object or exact UTF-8 JSON prepared for broadcast
     :return: JSON data with the transaction hash, block height, and execution result
     """
-    return await _post_transaction(node_url, "broadcast_tx_commit", tx, session)
+    return await _post_transaction(node_url, "broadcast_tx_commit", tx, session, max_response_bytes)
 
 
 async def broadcast_tx_wait_async(
@@ -595,6 +636,7 @@ async def broadcast_tx_wait_async(
     tx: TransactionInput,
     *,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> dict:
     """
     Submits a transaction to be included in the blockchain and returns
@@ -603,7 +645,7 @@ async def broadcast_tx_wait_async(
     :param tx: Transaction object or exact UTF-8 JSON prepared for broadcast
     :return: JSON data with tx hash and CheckTx result
     """
-    return await _post_transaction(node_url, "broadcast_tx_sync", tx, session)
+    return await _post_transaction(node_url, "broadcast_tx_sync", tx, session, max_response_bytes)
 
 
 async def broadcast_tx_nowait_async(
@@ -611,6 +653,7 @@ async def broadcast_tx_nowait_async(
     tx: TransactionInput,
     *,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> dict:
     """
     Submits a transaction to be included in the blockchain and returns
@@ -622,7 +665,7 @@ async def broadcast_tx_nowait_async(
     :param node_url: Node URL in format 'http://<IP>:<Port>'
     :param tx: Transaction object or exact UTF-8 JSON prepared for broadcast
     """
-    return await _post_transaction(node_url, "broadcast_tx_async", tx, session)
+    return await _post_transaction(node_url, "broadcast_tx_async", tx, session, max_response_bytes)
 
 
 def _hash_block_tx(block_tx: str) -> str:
@@ -654,9 +697,11 @@ def _receipt_error(error: Any) -> str | None:
 
 
 async def _read_receipt_block_txs(
-    node_url: str, height: int, session: aiohttp.ClientSession | None
+    node_url: str, height: int, session: aiohttp.ClientSession | None, max_response_bytes: int
 ) -> list[str]:
-    block = await get_block_async(node_url, height, session=session)
+    block = await get_block_async(
+        node_url, height, session=session, max_response_bytes=max_response_bytes
+    )
     if "error" in block:
         raise RpcError(
             _receipt_error(block["error"]) or "Block is unavailable",
@@ -703,10 +748,13 @@ class _ReceiptScan:
     tx_hash: str
     vm_profile: str
     session: aiohttp.ClientSession | None
+    max_response_bytes: int = MAX_RESPONSE_BYTES
     next_height: int | None = None
 
     async def poll(self) -> dict | None:
-        status = await get_status_async(self.node_url, session=self.session)
+        status = await get_status_async(
+            self.node_url, session=self.session, max_response_bytes=self.max_response_bytes
+        )
         try:
             sync_info = status["result"]["sync_info"]
             latest = int(sync_info["latest_block_height"])
@@ -725,7 +773,9 @@ class _ReceiptScan:
         for height in range(start_height, end_height + 1):
             # Retry this height until both the block and any matching result are readable.
             self.next_height = height
-            txs = await _read_receipt_block_txs(self.node_url, height, self.session)
+            txs = await _read_receipt_block_txs(
+                self.node_url, height, self.session, self.max_response_bytes
+            )
             for index, tx in enumerate(txs):
                 if _hash_block_tx(tx) == self.tx_hash:
                     return await self.receipt(height, index, tx)
@@ -733,7 +783,9 @@ class _ReceiptScan:
         return None
 
     async def receipt(self, height: int, index: int, tx: str) -> dict:
-        response = await get_block_results_async(self.node_url, height, session=self.session)
+        response = await get_block_results_async(
+            self.node_url, height, session=self.session, max_response_bytes=self.max_response_bytes
+        )
         result = _receipt_result(response, height, index, self.tx_hash)
         data = decode_execution_data(result.get("data"), vm_profile=self.vm_profile)
         return {
@@ -755,9 +807,10 @@ async def _lookup_tx_in_recent_blocks_async(
     end_height: int,
     vm_profile: str = DEFAULT_VM_PROFILE,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> dict[str, Any] | None:
     """Scan an explicit range for the localnet workload client."""
-    scanner = _ReceiptScan(node_url, tx_hash.upper(), vm_profile, session)
+    scanner = _ReceiptScan(node_url, tx_hash.upper(), vm_profile, session, max_response_bytes)
     return await scanner.scan(start_height, end_height)
 
 
@@ -769,12 +822,13 @@ async def wait_for_tx_async(
     timeout_seconds: float = 30.0,
     poll_interval_seconds: float = 0.25,
     session: aiohttp.ClientSession | None = None,
+    max_response_bytes: int = MAX_RESPONSE_BYTES,
 ) -> dict:
     """
     Poll the node until a transaction becomes available or timeout expires.
     """
     last_error: str | None = None
-    scanner = _ReceiptScan(node_url, tx_hash.upper(), vm_profile, session)
+    scanner = _ReceiptScan(node_url, tx_hash.upper(), vm_profile, session, max_response_bytes)
 
     try:
         async with timeout(timeout_seconds):
@@ -785,6 +839,7 @@ async def wait_for_tx_async(
                         tx_hash,
                         vm_profile=vm_profile,
                         session=session,
+                        max_response_bytes=max_response_bytes,
                     )
                 except TransportError as exc:
                     last_error = str(exc)

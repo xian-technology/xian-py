@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import aiohttp
 import pytest
+from _http_fakes import FakeJsonBody
 from xian_runtime_types.decimal import ContractingDecimal
 
 from xian_py.exception import (
@@ -37,7 +38,7 @@ def _b64(value: str) -> str:
     return base64.b64encode(value.encode("utf-8")).decode("utf-8")
 
 
-class _FakeResponse:
+class _FakeResponse(FakeJsonBody):
     def __init__(self, payload: dict, *, error: Exception | None = None):
         self.payload = payload
         self.error = error
@@ -47,9 +48,6 @@ class _FakeResponse:
 
     async def __aexit__(self, exc_type, exc, tb):
         return False
-
-    async def json(self) -> dict:
-        return self.payload
 
     def raise_for_status(self) -> None:
         if self.error is not None:

@@ -171,7 +171,12 @@ class XianAsync:
 
     async def _read_network_nonce(self):
         return await self._retry_read(
-            lambda: tr.get_nonce_async(self.node_url, self.wallet.public_key, session=self.session)
+            lambda: tr.get_nonce_async(
+                self.node_url,
+                self.wallet.public_key,
+                session=self.session,
+                max_response_bytes=self.config.transport.max_response_bytes,
+            )
         )
 
     async def __aenter__(self) -> "XianAsync":
@@ -226,7 +231,11 @@ class XianAsync:
                 ) as response:
                     if hasattr(response, "raise_for_status"):
                         response.raise_for_status()
-                    payload = await response.json()
+                    payload = json.loads(
+                        await tr.read_limited_body(
+                            response, self.config.transport.max_response_bytes
+                        )
+                    )
             except XianException:
                 raise
             except Exception as exc:
@@ -520,6 +529,7 @@ class XianAsync:
                 self.node_url,
                 path,
                 session=self.session,
+                max_response_bytes=self.config.transport.max_response_bytes,
             )
         )
         response = data["result"]["response"]
@@ -569,6 +579,7 @@ class XianAsync:
                 tx_hash,
                 vm_profile=self.config.vm_profile,
                 session=self.session,
+                max_response_bytes=self.config.transport.max_response_bytes,
             )
         )
         if "error" in data:
@@ -598,6 +609,7 @@ class XianAsync:
                 payload,
                 vm_profile=self.config.vm_profile,
                 session=self.session,
+                max_response_bytes=self.config.transport.max_response_bytes,
             )
             return _balance_value(_require_executed(simulation)["result"])
         except Exception:
@@ -651,6 +663,7 @@ class XianAsync:
                 timeout_seconds=timeout_seconds,
                 poll_interval_seconds=poll_interval_seconds,
                 session=self.session,
+                max_response_bytes=self.config.transport.max_response_bytes,
             )
         )
         return self._normalize_tx_lookup(data)
@@ -684,6 +697,7 @@ class XianAsync:
                 payload,
                 vm_profile=self.config.vm_profile,
                 session=self.session,
+                max_response_bytes=self.config.transport.max_response_bytes,
             )
         )
         return {"estimated": int(simulation["chi_used"]), "simulation": simulation}
@@ -932,7 +946,12 @@ class XianAsync:
             "async": tr.broadcast_tx_nowait_async,
             "commit": tr.broadcast_tx_commit_async,
         }.get(mode, tr.broadcast_tx_wait_async)
-        return await broadcaster(self.node_url, prepared_tx, session=self.session)
+        return await broadcaster(
+            self.node_url,
+            prepared_tx,
+            session=self.session,
+            max_response_bytes=self.config.transport.max_response_bytes,
+        )
 
     def _apply_commit_outcome(
         self, result: dict[str, Any], response: dict[str, Any], tx: dict[str, Any], local_hash: str
@@ -1002,6 +1021,7 @@ class XianAsync:
                 payload,
                 vm_profile=self.config.vm_profile,
                 session=self.session,
+                max_response_bytes=self.config.transport.max_response_bytes,
             )
         )
 
@@ -1041,6 +1061,7 @@ class XianAsync:
             self.node_url,
             f"/contract_source/{contract}",
             session=self.session,
+            max_response_bytes=self.config.transport.max_response_bytes,
         )
         byte_string = response["result"]["response"]["value"]
 
@@ -1055,6 +1076,7 @@ class XianAsync:
             self.node_url,
             f"/contract_ir/{contract}",
             session=self.session,
+            max_response_bytes=self.config.transport.max_response_bytes,
         )
         byte_string = response["result"]["response"]["value"]
 
@@ -1162,6 +1184,7 @@ class XianAsync:
                 "POST",
                 f"{self.node_url}/net_info",
                 session=self.session,
+                max_response_bytes=self.config.transport.max_response_bytes,
                 raise_for_status=True,
             )
         )
@@ -1175,6 +1198,7 @@ class XianAsync:
                 "POST",
                 f"{self.node_url}/genesis",
                 session=self.session,
+                max_response_bytes=self.config.transport.max_response_bytes,
                 raise_for_status=True,
             )
         )
@@ -1192,6 +1216,7 @@ class XianAsync:
                 "GET",
                 f"{self.node_url}/status",
                 session=self.session,
+                max_response_bytes=self.config.transport.max_response_bytes,
                 raise_for_status=True,
             )
         )
@@ -1612,6 +1637,7 @@ class XianAsync:
                 "GET",
                 f"{self.node_url}/committed_blocks?after_height={height - 1}&limit=1",
                 session=self.session,
+                max_response_bytes=self.config.transport.max_response_bytes,
                 raise_for_status=True,
             )
         )

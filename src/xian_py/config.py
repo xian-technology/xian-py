@@ -5,6 +5,12 @@ from typing import Awaitable, Callable, Literal
 
 DEFAULT_VM_PROFILE: Literal["xian_vm_v2"] = "xian_vm_v2"
 
+# Response-size caps: a node or paid API must not make the SDK buffer an unbounded body.
+# 32 MiB leaves room for the largest legitimate answer: a full 8 MiB block is
+# about 10.7 MiB of base64 in /block, and /block_results carries its outputs.
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+MAX_X402_CHALLENGE_BYTES = 64 * 1024
+
 
 @dataclass(frozen=True)
 class TransportConfig:
@@ -13,6 +19,7 @@ class TransportConfig:
     read_timeout_seconds: float = 10.0
     connection_limit: int = 100
     dns_cache_ttl_seconds: int = 300
+    max_response_bytes: int = MAX_RESPONSE_BYTES
 
 
 @dataclass(frozen=True)

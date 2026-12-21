@@ -35,6 +35,16 @@ class TransportError(XianException):
     pass
 
 
+class ResponseTooLargeError(TransportError):
+    """The response body is longer than the caller's limit; it was not read in full."""
+
+    def __init__(self, limit: int, *, url: str | None = None) -> None:
+        super().__init__(
+            f"Response body exceeds the {limit}-byte limit",
+            details={"limit": limit, "url": url},
+        )
+
+
 class RpcError(XianException):
     pass
 
