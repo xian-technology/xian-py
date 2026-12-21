@@ -27,6 +27,7 @@ from xian_accounts.hybrid import (
     hex_bytes,
     signing_transcript,
     verify,
+    wallet_approval_payload,
 )
 
 from xian_py.config import DEFAULT_VM_PROFILE
@@ -185,20 +186,15 @@ def _proof(backup, payload, role):
     return signer(canonical_json(payload).encode(), role).hex()
 
 
-def _approval_payload(proposal_id):
-    if type(proposal_id) is not str or proposal_id != proposal_id.upper():
-        raise ValueError("expected a canonical wallet proposal ID")
-    return b"XIAN-WALLET-APPROVAL\0v1" + hex_bytes(proposal_id.lower(), 32)
-
-
 def verify_wallet_approval(record: AccountRecord, proposal_id: str, signature: str) -> bool:
     from xian_accounts.hybrid import AUTH_BYTES
 
     return verify(
         record.active,
         record.epoch,
-        _approval_payload(proposal_id),
+        wallet_approval_payload(proposal_id),
         hex_bytes(signature, AUTH_BYTES),
+        role="wallet_approval",
     )
 
 
@@ -255,8 +251,8 @@ class HybridWallet:
         return self._sign_payload(payload, "contract_proof").hex()
 
     def sign_approval(self, proposal_id: str) -> str:
-        """Approve exactly one wallet proposal digest in its own signature domain."""
-        return self._sign_payload(_approval_payload(proposal_id)).hex()
+        """Approve exactly one wallet proposal digest with role ``wallet_approval``."""
+        return self._sign_payload(wallet_approval_payload(proposal_id), "wallet_approval").hex()
 
     def with_committed_policy(self, policy, record=None):
         """Bind this signer to verified state. Upgrade only with an unchanged account record."""

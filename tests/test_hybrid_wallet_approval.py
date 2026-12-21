@@ -22,7 +22,14 @@ def test_wallet_approval_binds_digest_record_and_epoch():
     assert not verify_wallet_approval(record, "CC" * 32, proof)
     stale = AccountRecord(record.epoch + 1, record.active, record.recovery)
     assert not verify_wallet_approval(stale, digest, proof)
-    assert not verify(record.active, record.epoch, bytes.fromhex(digest), bytes.fromhex(proof))
+    # The approval role is the only domain: the digest signed as a transaction
+    # (or the same approval read as one) never crosses over.
+    signed = bytes.fromhex(proof)
+    digest_bytes = bytes.fromhex(digest)
+    assert verify(record.active, record.epoch, digest_bytes, signed, role="wallet_approval")
+    assert not verify(record.active, record.epoch, digest_bytes, signed)
+    transaction = HybridWallet(backup)._sign_payload(digest_bytes).hex()
+    assert not verify_wallet_approval(record, digest, transaction)
     with pytest.raises(ValueError):
         wallet.sign_approval("not a proposal ID")
     wallet.public_record["epoch"] = 42
