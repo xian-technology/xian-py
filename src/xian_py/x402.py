@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import re
 import secrets
@@ -11,19 +10,27 @@ from decimal import Decimal
 from typing import Any
 
 import aiohttp
-from xian_runtime_types.decimal import canonical_fixed
+from xian_accounts.hybrid import AUTH_BYTES, AccountRecord, hex_bytes, verify
 
+from xian_py.hybrid import HybridWallet
 from xian_py.models import TransactionSubmission
-from xian_py.wallet import Wallet, verify_msg
+from xian_py.permits import (
+    canonical_amount,
+    construct_permit_message,
+    contract_proof_payload,
+    field_digest,
+    normalize_contract_time,
+)
+from xian_py.permits import (
+    canonical_permit_amount as canonical_permit_amount,
+)
 
 PAYMENT_REQUIRED_HEADER = "PAYMENT-REQUIRED"
 PAYMENT_SIGNATURE_HEADER = "PAYMENT-SIGNATURE"
 PAYMENT_RESPONSE_HEADER = "PAYMENT-RESPONSE"
 PAYMENT_IDENTIFIER = "payment-identifier"
 DEFAULT_SETTLEMENT_CONTRACT = "con_x402_settlement"
-DEFAULT_PERMIT_AUTHORIZER_CONTRACT = "permit_authorizer"
 XIAN_X402_EXACT_MESSAGE_TAG = "xian-x402-exact-v1"
-XIAN_PERMIT_MESSAGE_TAG = "xian-permit-v2"
 PAYMENT_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{16,128}$")
 
 
@@ -52,23 +59,6 @@ def is_valid_payment_id(value: str) -> bool:
     return bool(PAYMENT_ID_PATTERN.fullmatch(value))
 
 
-def _canonical_decimal_text(value: object, *, allow_zero: bool) -> str:
-    text = canonical_fixed(value)
-    if text.startswith("-") or (text == "0" and not allow_zero):
-        raise ValueError(
-            "Amount must be non-negative." if allow_zero else "Amount must be positive."
-        )
-    return text
-
-
-def canonical_amount(value: object) -> str:
-    return _canonical_decimal_text(value, allow_zero=False)
-
-
-def canonical_permit_amount(value: object) -> str:
-    return _canonical_decimal_text(value, allow_zero=True)
-
-
 def amount_for_contract(value: object) -> int | Decimal:
     text = canonical_amount(value)
     if text.isdigit():
@@ -79,15 +69,6 @@ def amount_for_contract(value: object) -> int | Decimal:
 def contract_deadline(seconds_from_now: int = 300) -> str:
     deadline = datetime.now(timezone.utc) + timedelta(seconds=seconds_from_now)
     return deadline.strftime("%Y-%m-%d %H:%M:%S")
-
-
-def normalize_contract_time(value: str | datetime) -> str:
-    if isinstance(value, str):
-        datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
-        return value
-    if value.tzinfo is not None:
-        value = value.astimezone(timezone.utc).replace(tzinfo=None)
-    return value.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def parse_contract_time(value: str) -> datetime:
@@ -105,10 +86,6 @@ def chain_id_from_xian_network(network: str) -> str:
     if not network.startswith(prefix) or network == prefix:
         raise ValueError(f"Unsupported Xian x402 network: {network!r}")
     return network[len(prefix) :]
-
-
-def _sha3_text(value: str) -> str:
-    return hashlib.sha3_256(("s:" + value).encode("utf-8")).hexdigest()
 
 
 def _offered_requirements(payment_required: dict[str, Any]) -> list[Any]:
@@ -144,38 +121,7 @@ def construct_payment_message(
         deadline,
         settlement_contract,
     ]
-    return XIAN_X402_EXACT_MESSAGE_TAG + ":" + ":".join(_sha3_text(field) for field in fields)
-
-
-def construct_permit_authorizer_message(
-    *,
-    token_contract: str,
-    owner: str,
-    spender: str,
-    value: object,
-    deadline: str,
-    authorizer_contract: str,
-    chain_id: str,
-    nonce: int,
-) -> str:
-    if isinstance(nonce, bool):
-        raise TypeError("nonce must be an integer.")
-    nonce_int = int(nonce)
-    if nonce_int < 0:
-        raise ValueError("nonce must be non-negative.")
-    return "\n".join(
-        [
-            XIAN_PERMIT_MESSAGE_TAG,
-            f"chain_id:{chain_id}",
-            f"authorizer:{authorizer_contract}",
-            f"token_contract:{token_contract}",
-            f"owner:{owner}",
-            f"spender:{spender}",
-            f"amount:{canonical_permit_amount(value)}",
-            f"deadline:{normalize_contract_time(deadline)}",
-            f"nonce:{nonce_int}",
-        ]
-    )
+    return XIAN_X402_EXACT_MESSAGE_TAG + ":" + ":".join(field_digest(field) for field in fields)
 
 
 @dataclass(frozen=True)
@@ -293,7 +239,6 @@ class XianX402PaymentPayload:
     payment_id: str
     deadline: str
     signature: str
-    permit_signature: str
     permit_nonce: int
     settlement_contract: str = DEFAULT_SETTLEMENT_CONTRACT
     scheme: str = "exact"
@@ -305,7 +250,7 @@ class XianX402PaymentPayload:
             raise ValueError("Invalid x402 payment_id.")
         object.__setattr__(self, "amount", canonical_amount(self.amount))
         object.__setattr__(self, "deadline", normalize_contract_time(self.deadline))
-        if isinstance(self.permit_nonce, bool):
+        if type(self.permit_nonce) is not int:
             raise TypeError("permit_nonce must be an integer.")
         permit_nonce = int(self.permit_nonce)
         if permit_nonce < 0:
@@ -325,8 +270,7 @@ class XianX402PaymentPayload:
             "paymentId": self.payment_id,
             "deadline": self.deadline,
             "settlementContract": self.settlement_contract,
-            "signature": self.signature,
-            "permitSignature": self.permit_signature,
+            "accountProof": base64.b64encode(bytes.fromhex(self.signature)).decode("ascii"),
             "permitNonce": self.permit_nonce,
             "extensions": {
                 PAYMENT_IDENTIFIER: {
@@ -342,13 +286,16 @@ class XianX402PaymentPayload:
     def from_dict(cls, payload: dict[str, Any]) -> "XianX402PaymentPayload":
         payment_id = payload.get("paymentId") or payload.get("payment_id")
         pay_to = payload.get("payTo") or payload.get("pay_to")
-        permit_signature = payload.get("permitSignature") or payload.get("permit_signature")
+        proof = payload.get("accountProof")
+        if not isinstance(proof, str) or not proof:
+            raise ValueError("accountProof is required.")
+        signature = base64.b64decode(proof, validate=True).hex()
         permit_nonce = payload.get("permitNonce")
         if permit_nonce is None:
             permit_nonce = payload.get("permit_nonce")
         if permit_nonce is None:
             raise ValueError("permitNonce is required.")
-        if isinstance(permit_nonce, bool):
+        if type(permit_nonce) is not int:
             raise TypeError("permitNonce must be an integer.")
         settlement_contract = (
             payload.get("settlementContract")
@@ -365,8 +312,7 @@ class XianX402PaymentPayload:
             payer=str(payload.get("payer") or ""),
             payment_id=str(payment_id or ""),
             deadline=str(payload.get("deadline") or ""),
-            signature=str(payload.get("signature") or ""),
-            permit_signature=str(permit_signature or ""),
+            signature=signature,
             permit_nonce=int(permit_nonce),
             settlement_contract=str(settlement_contract),
             scheme=str(payload.get("scheme") or "exact"),
@@ -443,13 +389,18 @@ class XianX402HTTPResponse:
 
 def sign_xian_x402_payment(
     requirement: XianX402PaymentRequirement,
-    wallet: Wallet,
+    wallet: HybridWallet,
     *,
     payment_id: str | None = None,
     deadline: str | datetime | None = None,
     permit_nonce: int = 0,
-    permit_authorizer_contract: str = DEFAULT_PERMIT_AUTHORIZER_CONTRACT,
 ) -> XianX402PaymentPayload:
+    if requirement.asset != "currency":
+        raise ValueError("Native x402 settlement requires currency.")
+    if not isinstance(wallet, HybridWallet):
+        raise ValueError("An active hybrid account is required for payments.")
+    if wallet.chain_id != chain_id_from_xian_network(requirement.network):
+        raise ValueError("Payment chain differs from the active account.")
     payment_id = payment_id or generate_payment_id()
     deadline_text = contract_deadline() if deadline is None else normalize_contract_time(deadline)
     payer = wallet.public_key
@@ -466,16 +417,13 @@ def sign_xian_x402_payment(
         deadline=deadline_text,
         settlement_contract=requirement.settlement_contract,
     )
-    chain_id = chain_id_from_xian_network(requirement.network)
-    permit_msg = construct_permit_authorizer_message(
+    proof = wallet.sign_permit(
         token_contract=requirement.asset,
-        owner=payer,
         spender=requirement.settlement_contract,
-        value=str(requirement.amount),
+        amount=requirement.amount,
         deadline=deadline_text,
-        authorizer_contract=permit_authorizer_contract,
-        chain_id=chain_id,
         nonce=permit_nonce,
+        context=payment_msg,
     )
     return XianX402PaymentPayload(
         network=requirement.network,
@@ -486,8 +434,7 @@ def sign_xian_x402_payment(
         payer=payer,
         payment_id=payment_id,
         deadline=deadline_text,
-        signature=wallet.sign_msg(payment_msg),
-        permit_signature=wallet.sign_msg(permit_msg),
+        signature=proof,
         permit_nonce=permit_nonce,
         settlement_contract=requirement.settlement_contract,
         scheme=requirement.scheme,
@@ -499,7 +446,7 @@ def verify_xian_x402_payment(
     payload: XianX402PaymentPayload,
     requirement: XianX402PaymentRequirement,
     *,
-    permit_authorizer_contract: str = DEFAULT_PERMIT_AUTHORIZER_CONTRACT,
+    account_record: dict | None,
     now: datetime | None = None,
 ) -> XianX402VerificationResult:
     expected = {
@@ -553,30 +500,32 @@ def verify_xian_x402_payment(
         deadline=payload.deadline,
         settlement_contract=payload.settlement_contract,
     )
-    if not verify_msg(payload.payer, payment_msg, payload.signature):
-        return XianX402VerificationResult(
-            valid=False,
-            payer=payload.payer,
-            payment_id=payload.payment_id,
-            error="Invalid x402 payment signature.",
-        )
-
-    permit_msg = construct_permit_authorizer_message(
+    permit_msg = construct_permit_message(
         token_contract=payload.asset,
         owner=payload.payer,
         spender=payload.settlement_contract,
         value=str(payload.amount),
         deadline=payload.deadline,
-        authorizer_contract=permit_authorizer_contract,
+        context=payment_msg,
         chain_id=chain_id_from_xian_network(payload.network),
         nonce=payload.permit_nonce,
     )
-    if not verify_msg(payload.payer, permit_msg, payload.permit_signature):
+    try:
+        record = AccountRecord.from_dict(account_record)
+        valid = verify(
+            record.active,
+            record.epoch,
+            contract_proof_payload(payload.payer, permit_msg),
+            hex_bytes(payload.signature, AUTH_BYTES),
+        )
+    except (ValueError, TypeError):
+        valid = False
+    if not valid:
         return XianX402VerificationResult(
             valid=False,
             payer=payload.payer,
             payment_id=payload.payment_id,
-            error="Invalid x402 permit signature.",
+            error="Invalid account permit.",
         )
 
     return XianX402VerificationResult(
@@ -601,18 +550,19 @@ class XianX402Facilitator:
         *,
         client: Any,
         requirement: XianX402PaymentRequirement,
-        permit_authorizer_contract: str = DEFAULT_PERMIT_AUTHORIZER_CONTRACT,
     ) -> None:
         self.client = client
         self.requirement = requirement
-        self.permit_authorizer_contract = permit_authorizer_contract
 
-    def verify(self, payload: XianX402PaymentPayload) -> XianX402VerificationResult:
-        return verify_xian_x402_payment(
-            payload,
-            self.requirement,
-            permit_authorizer_contract=self.permit_authorizer_contract,
-        )
+    async def verify(self, payload: XianX402PaymentPayload) -> XianX402VerificationResult:
+        try:
+            hex_bytes(payload.payer, 32)
+        except ValueError:
+            return XianX402VerificationResult(
+                valid=False, payment_id=payload.payment_id, error="Invalid payer account."
+            )
+        record = await self.client.get_state("_accounts", "records", payload.payer)
+        return verify_xian_x402_payment(payload, self.requirement, account_record=record)
 
     async def settle(
         self,
@@ -622,7 +572,7 @@ class XianX402Facilitator:
         wait_for_tx: bool | None = True,
         chi: int | None = None,
     ) -> XianX402SettlementResult:
-        verification = self.verify(payload)
+        verification = await self.verify(payload)
         if not verification.valid:
             return XianX402SettlementResult(
                 success=False,
@@ -645,13 +595,11 @@ class XianX402Facilitator:
             resource=payload.resource,
             payment_id=payload.payment_id,
             deadline=payload.deadline,
-            payment_signature=payload.signature,
-            permit_signature=payload.permit_signature,
+            permit_signature=payload.signature,
             permit_nonce=payload.permit_nonce,
             x402_version=payload.x402_version,
             scheme=payload.scheme,
             network=payload.network,
-            permit_authorizer_contract=self.permit_authorizer_contract,
             settlement_contract=payload.settlement_contract,
             mode=mode,
             wait_for_tx=wait_for_tx,
@@ -721,7 +669,7 @@ async def x402_request(
     method: str,
     url: str,
     *,
-    wallet: Wallet,
+    wallet: HybridWallet,
     chain_id: str,
     asset: str,
     settlement_contract: str,

@@ -6,18 +6,30 @@ from examples.x402_exact.common import (
     chain_id,
     contract_name,
     paid_resource_url,
+    pay_to,
     payment_amount,
     require_wallet,
     token_contract,
+    xian_client,
 )
 from xian_py import x402_request
 
 
 async def main() -> None:
+    wallet = require_wallet()
+    async with xian_client(wallet) as client:
+        policy = await client.get_state("_accounts", "policy")
+        record = await client.get_state("_accounts", "records", wallet.public_key)
+        if not record or not hasattr(wallet, "sign_permit"):
+            raise ValueError("A registered buyer and XIAN_ACTIVE_BACKUP are required.")
+        wallet = wallet.with_committed_policy(policy, record)
+        nonce = await client.get_state(token_contract(), "permit_nonces", wallet.public_key)
     response = await x402_request(
         "GET",
         paid_resource_url(),
-        wallet=require_wallet(),
+        wallet=wallet,
+        permit_nonce=nonce or 0,
+        pay_to=pay_to(),
         # Only an option within these buyer-side terms is ever signed.
         chain_id=chain_id(),
         asset=token_contract(),

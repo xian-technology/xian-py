@@ -3,7 +3,7 @@
 This example shows a native-Xian x402-style paid HTTP request:
 
 1. the seller API returns `402 Payment Required`
-2. the buyer signs a Xian payment payload and permit payload
+2. the registered buyer signs one currency permit bound to the exact purchase
 3. the seller/facilitator settles through `con_x402_settlement`
 4. the seller returns the resource with `PAYMENT-RESPONSE`
 
@@ -18,27 +18,33 @@ export XIAN_X402_AMOUNT=0.001
 export XIAN_X402_CONTRACT=con_x402_settlement
 ```
 
-For the buyer command, set `XIAN_WALLET_PRIVATE_KEY` to the buyer key instead.
+Use a chain with the current `currency.permit` and a funded registered buyer.
+The example service key above is for a migration network that accepts it.
+For strict accounts set `XIAN_ACTIVE_BACKUP` to the encrypted active backup
+for each signing process. Enter its password at the prompt. The buyer always
+needs an active backup and reads its account record and permit nonce from the node.
 
 ## Run
 
 Deploy the settlement contract:
 
 ```bash
-uv run python -m examples.x402_exact.admin_job
+uv run --extra hybrid python -m examples.x402_exact.admin_job
 ```
 
 Run the paid API:
 
 ```bash
-uv run --extra app uvicorn examples.x402_exact.paid_api_service:app --reload --app-dir .
+uv run --extra app --extra hybrid uvicorn examples.x402_exact.paid_api_service:app --reload --app-dir .
 ```
 
 Buy the protected resource:
 
 ```bash
 export XIAN_X402_RESOURCE_URL=http://127.0.0.1:8000/data
-uv run python -m examples.x402_exact.buyer_client
+unset XIAN_WALLET_PRIVATE_KEY
+export XIAN_ACTIVE_BACKUP=/path/to/buyer-active.json
+uv run --extra hybrid python -m examples.x402_exact.buyer_client
 ```
 
 `x402_request` pays a `402 Payment Required` challenge only within terms the

@@ -14,7 +14,8 @@ building Python services around them.
 - `models.py` and `exception.py`: typed return models and structured errors
 - `projectors.py`: shared event-projector and SQLite checkpoint primitives
 - `wallet.py`: Ed25519 wallet wrapper plus optional HD and Ethereum helpers
-- `hybrid.py`, `account_master.py`, and `signers.py` implement transaction-only hybrid custody and role-bound backup loading
+- `permits.py` builds account permit messages and canonical payment fields
+- `hybrid.py`, `account_master.py`, and `signers.py` implement hybrid transaction and permit signing and role-bound backup loading
 - `config.py`: transport, retry, submission, and watcher configuration objects
 
 ## Notes

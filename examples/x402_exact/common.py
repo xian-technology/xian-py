@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from contextlib import asynccontextmanager
+from getpass import getpass
 from pathlib import Path
 
 from xian_py import (
@@ -52,6 +53,15 @@ def paid_resource_url() -> str:
 
 
 def require_wallet() -> Wallet:
+    from xian_py.signers import load_signing_wallet
+
+    backup = os.environ.get("XIAN_ACTIVE_BACKUP")
+    if backup:
+        return load_signing_wallet(
+            active_backup_file=backup,
+            backup_password=getpass("Active backup password: "),
+            chain_id=chain_id(),
+        )
     private_key = os.environ.get("XIAN_WALLET_PRIVATE_KEY")
     if not private_key:
         raise RuntimeError("XIAN_WALLET_PRIVATE_KEY is required for this example.")

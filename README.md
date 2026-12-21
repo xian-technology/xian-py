@@ -139,8 +139,21 @@ For a migration-enabled version-1 registry, construct
 with the existing seed. A version-2 registry accepts native creation and
 requires hybrid authorization for every spend. To rotate or recover, construct
 a draft with the same address and next committed epoch. Sign either operation with the
-current recovery credential. The wallet refuses legacy message
-signing, including permit signatures.
+current recovery credential. Use the active wallet for native XIAN permits.
+The wallet refuses legacy message signing.
+
+```python
+nonce = await client.get_state("currency", "permit_nonces", wallet.public_key) or 0
+terms = dict(spender="con_exchange", amount="1.5", deadline=deadline, nonce=nonce)
+proof = wallet.sign_permit(**terms)
+kwargs = dict(owner=wallet.public_key, signature=proof, **terms)
+```
+
+Submit `kwargs` to `currency.permit` before the UTC deadline
+(`YYYY-MM-DD HH:MM:SS`). The permit replaces the spender's allowance.
+Nonce zero is the first permit for an owner. Read the next nonce after each
+success. A nonempty signed `context` limits redemption to the named spender,
+as in the [exact payment example](examples/x402_exact/README.md).
 
 When a network moves a migrating account to strict policy, verify the current
 registry record against the encrypted backup before selecting v2. The online

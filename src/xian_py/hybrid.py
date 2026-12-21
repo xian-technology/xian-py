@@ -29,6 +29,7 @@ from xian_accounts.hybrid import (
 )
 
 from xian_py.config import DEFAULT_VM_PROFILE
+from xian_py.permits import construct_permit_message, contract_proof_payload
 from xian_py.transaction import (
     canonical_json,
     normalize_transaction_payload,
@@ -225,6 +226,31 @@ class HybridWallet:
     @property
     def public_record(self):
         return copy.deepcopy(self._backup["record"])
+
+    def sign_permit(
+        self,
+        *,
+        spender: str,
+        amount,
+        deadline: str,
+        nonce: int,
+        token_contract: str = "currency",
+        context: str = "",
+    ) -> str:
+        """Authorize a bounded allowance using only the active account credentials."""
+        if not spender or not token_contract:
+            raise ValueError("permit requires a token and spender")
+        message = construct_permit_message(
+            chain_id=self.chain_id,
+            owner=self.public_key,
+            token_contract=token_contract,
+            spender=spender,
+            value=amount,
+            deadline=deadline,
+            nonce=nonce,
+            context=context,
+        )
+        return self._sign_payload(contract_proof_payload(self.public_key, message)).hex()
 
     def sign_approval(self, proposal_id: str) -> str:
         """Approve exactly one wallet proposal digest in its own signature domain."""

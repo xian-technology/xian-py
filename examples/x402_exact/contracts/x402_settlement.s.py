@@ -88,15 +88,14 @@ def settle(
     resource: str,
     payment_id: str,
     deadline: str,
-    payment_signature: str,
     permit_signature: str,
     permit_nonce: int,
     x402_version: int = 2,
     scheme: str = "exact",
     network: str = "",
-    permit_authorizer_contract: str = "permit_authorizer",
     settlement_contract: str = "con_x402_settlement",
 ):
+    assert token_contract == "currency", "Native XIAN required."
     assert x402_version == 2, "Unsupported x402 version."
     assert scheme == "exact", "Unsupported x402 scheme."
     assert network == "xian:" + chain_id, "Payment is for a different network."
@@ -122,22 +121,16 @@ def settle(
         deadline=str(deadline_time),
         settlement_contract=settlement_contract,
     )
-    assert crypto.verify(payer, payment_msg, payment_signature), (
-        "Invalid x402 payment signature."
-    )
-
-    permit_authorizer = importlib.import_module(permit_authorizer_contract)
-    permit_authorizer.permit(
-        token_contract=token_contract,
+    token = require_token(token_contract)
+    token.permit(
         owner=payer,
         spender=ctx.this,
-        value=amount,
+        amount=amount,
         deadline=str(deadline_time),
         nonce=permit_nonce,
         signature=permit_signature,
+        context=payment_msg,
     )
-
-    token = require_token(token_contract)
     token.transfer_from(amount=amount, to=pay_to, main_account=payer)
 
     payments[payment_id] = {

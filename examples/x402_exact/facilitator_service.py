@@ -44,7 +44,7 @@ def _facilitator(request: FacilitatorRequest) -> XianX402Facilitator:
 @app.post("/verify")
 async def verify(request: FacilitatorRequest) -> dict[str, Any]:
     payload = XianX402PaymentPayload.from_dict(request.payment_payload)
-    return _facilitator(request).verify(payload).to_dict()
+    return (await _facilitator(request).verify(payload)).to_dict()
 
 
 @app.post("/settle")

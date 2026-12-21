@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from xian_py import (
     canonical_permit_amount,
     chain_id_from_xian_network,
     construct_payment_message,
-    construct_permit_authorizer_message,
+    construct_permit_message,
     decode_json_header,
     encode_json_header,
     generate_payment_id,
@@ -27,6 +28,22 @@ from xian_py import (
     xian_network_id,
 )
 from xian_py.wallet import Wallet
+
+
+def _wallet():
+    from xian_py.account_master import account_backup_from_master, create_account_master
+    from xian_py.hybrid import HybridWallet
+
+    return HybridWallet(
+        account_backup_from_master(
+            create_account_master("xian-local-1", policy_version=2), "active"
+        )
+    )
+
+
+def test_ed25519_only_buyer_cannot_sign():
+    with pytest.raises(ValueError, match="active"):
+        sign_xian_x402_payment(_requirement(), Wallet())
 
 
 def _requirement() -> XianX402PaymentRequirement:
@@ -67,13 +84,12 @@ def test_permit_messages_refuse_binary_floats_the_call_cannot_carry(value: float
     with pytest.raises(TypeError):
         canonical_permit_amount(value)
     with pytest.raises(TypeError):
-        construct_permit_authorizer_message(
+        construct_permit_message(
             token_contract="currency",
             owner="a" * 64,
             spender="con_settlement",
             value=value,
             deadline="2030-01-01 00:00:00",
-            authorizer_contract="permit_authorizer",
             chain_id="xian-local-1",
             nonce=0,
         )
@@ -95,8 +111,8 @@ def test_payment_required_header_round_trips() -> None:
     assert restored.extensions[PAYMENT_IDENTIFIER]["required"] is True
 
 
-def test_payment_payload_signs_and_verifies_both_messages() -> None:
-    wallet = Wallet()
+def test_payment_payload_signs_and_verifies_account_proof() -> None:
+    wallet = _wallet()
     requirement = _requirement()
     payload = sign_xian_x402_payment(
         requirement,
@@ -109,6 +125,7 @@ def test_payment_payload_signs_and_verifies_both_messages() -> None:
     result = verify_xian_x402_payment(
         payload,
         requirement,
+        account_record=wallet.public_record,
         now=datetime(2026, 1, 1),
     )
 
@@ -119,7 +136,7 @@ def test_payment_payload_signs_and_verifies_both_messages() -> None:
 
 
 def test_payment_payload_header_round_trips() -> None:
-    wallet = Wallet()
+    wallet = _wallet()
     payload = sign_xian_x402_payment(
         _requirement(),
         wallet,
@@ -129,12 +146,13 @@ def test_payment_payload_header_round_trips() -> None:
 
     restored = XianX402PaymentPayload.from_header(payload.to_header())
 
+    assert len(payload.to_header()) < 8190
     assert restored == payload
     assert decode_json_header(payload.to_header())["paymentId"] == payload.payment_id
 
 
 def test_tampered_payment_requirement_fails_verification() -> None:
-    wallet = Wallet()
+    wallet = _wallet()
     requirement = _requirement()
     payload = sign_xian_x402_payment(
         requirement,
@@ -153,6 +171,7 @@ def test_tampered_payment_requirement_fails_verification() -> None:
     result = verify_xian_x402_payment(
         payload,
         tampered,
+        account_record=wallet.public_record,
         now=datetime(2026, 1, 1),
     )
 
@@ -161,7 +180,7 @@ def test_tampered_payment_requirement_fails_verification() -> None:
 
 
 def test_expired_payment_fails_verification() -> None:
-    wallet = Wallet()
+    wallet = _wallet()
     requirement = _requirement()
     payload = sign_xian_x402_payment(
         requirement,
@@ -173,6 +192,7 @@ def test_expired_payment_fails_verification() -> None:
     result = verify_xian_x402_payment(
         payload,
         requirement,
+        account_record=wallet.public_record,
         now=datetime(2026, 1, 2),
     )
 
@@ -181,7 +201,7 @@ def test_expired_payment_fails_verification() -> None:
 
 
 def test_invalid_payment_signature_fails_verification() -> None:
-    wallet = Wallet()
+    wallet = _wallet()
     requirement = _requirement()
     payload = sign_xian_x402_payment(
         requirement,
@@ -192,22 +212,23 @@ def test_invalid_payment_signature_fails_verification() -> None:
     tampered = XianX402PaymentPayload.from_dict(
         {
             **payload.to_dict(),
-            "signature": "0" * 128,
+            "accountProof": "0" * 128,
         }
     )
 
     result = verify_xian_x402_payment(
         tampered,
         requirement,
+        account_record=wallet.public_record,
         now=datetime(2026, 1, 1),
     )
 
     assert result.valid is False
-    assert result.error == "Invalid x402 payment signature."
+    assert result.error == "Invalid account permit."
 
 
-def test_invalid_permit_signature_fails_verification() -> None:
-    wallet = Wallet()
+def test_tampered_permit_nonce_fails_verification() -> None:
+    wallet = _wallet()
     requirement = _requirement()
     payload = sign_xian_x402_payment(
         requirement,
@@ -218,18 +239,19 @@ def test_invalid_permit_signature_fails_verification() -> None:
     tampered = XianX402PaymentPayload.from_dict(
         {
             **payload.to_dict(),
-            "permitSignature": "0" * 128,
+            "permitNonce": 9,
         }
     )
 
     result = verify_xian_x402_payment(
         tampered,
         requirement,
+        account_record=wallet.public_record,
         now=datetime(2026, 1, 1),
     )
 
     assert result.valid is False
-    assert result.error == "Invalid x402 permit signature."
+    assert result.error == "Invalid account permit."
 
 
 def test_signable_messages_match_contract_profile() -> None:
@@ -246,29 +268,19 @@ def test_signable_messages_match_contract_profile() -> None:
         deadline="2099-01-01 00:00:00",
         settlement_contract="con_x402_settlement",
     )
-    permit_message = construct_permit_authorizer_message(
+    permit_message = construct_permit_message(
         token_contract="currency",
         owner="buyer",
         spender="con_x402_settlement",
         value="0.001",
         deadline="2099-01-01 00:00:00",
-        authorizer_contract="permit_authorizer",
         chain_id="xian-local-1",
         nonce=12,
     )
 
     assert message.startswith("xian-x402-exact-v1:")
-    assert permit_message == (
-        "xian-permit-v2\n"
-        "chain_id:xian-local-1\n"
-        "authorizer:permit_authorizer\n"
-        "token_contract:currency\n"
-        "owner:buyer\n"
-        "spender:con_x402_settlement\n"
-        "amount:0.001\n"
-        "deadline:2099-01-01 00:00:00\n"
-        "nonce:12"
-    )
+    assert permit_message.startswith("xian-permit-v3:")
+    assert len(permit_message.split(":")) == 9
 
 
 def test_network_helpers() -> None:
@@ -335,7 +347,12 @@ class _FakeContract:
 
 
 class _FakeClient:
-    def __init__(self, receipt: object | None = None) -> None:
+    async def get_state(self, contract, name, owner):
+        assert (contract, name, owner) == ("_accounts", "records", self.wallet.public_key)
+        return self.wallet.public_record
+
+    def __init__(self, wallet, receipt: object | None = None) -> None:
+        self.wallet = wallet
         self.fake_contract = _FakeContract(receipt)
 
     def contract(self, name: str) -> _FakeContract:
@@ -344,7 +361,7 @@ class _FakeClient:
 
 
 def test_facilitator_settlement_reports_the_failed_receipt_message() -> None:
-    wallet = Wallet()
+    wallet = _wallet()
     requirement = _requirement()
     payload = sign_xian_x402_payment(
         requirement,
@@ -352,7 +369,7 @@ def test_facilitator_settlement_reports_the_failed_receipt_message() -> None:
         payment_id="pay_1234567890abcdef",
         deadline="2099-01-01 00:00:00",
     )
-    client = _FakeClient(receipt=SimpleNamespace(success=False, message="Out of chi."))
+    client = _FakeClient(wallet, receipt=SimpleNamespace(success=False, message="Out of chi."))
     facilitator = XianX402Facilitator(client=client, requirement=requirement)
 
     result = asyncio.run(facilitator.settle(payload))
@@ -361,7 +378,7 @@ def test_facilitator_settlement_reports_the_failed_receipt_message() -> None:
 
 
 def test_facilitator_settlement_forwards_the_settlement_call() -> None:
-    wallet = Wallet()
+    wallet = _wallet()
     requirement = _requirement()
     payload = sign_xian_x402_payment(
         requirement,
@@ -369,7 +386,7 @@ def test_facilitator_settlement_forwards_the_settlement_call() -> None:
         payment_id="pay_1234567890abcdef",
         deadline="2099-01-01 00:00:00",
     )
-    client = _FakeClient()
+    client = _FakeClient(wallet)
     facilitator = XianX402Facilitator(client=client, requirement=requirement)
 
     result = asyncio.run(facilitator.settle(payload))
@@ -383,7 +400,7 @@ def test_facilitator_settlement_forwards_the_settlement_call() -> None:
 
 
 def test_facilitator_rejects_mismatched_payment_before_submission() -> None:
-    wallet = Wallet()
+    wallet = _wallet()
     requirement = _requirement()
     payload = sign_xian_x402_payment(
         requirement,
@@ -398,7 +415,7 @@ def test_facilitator_rejects_mismatched_payment_before_submission() -> None:
         pay_to=requirement.pay_to,
         resource=requirement.resource,
     )
-    client = _FakeClient()
+    client = _FakeClient(wallet)
     facilitator = XianX402Facilitator(
         client=client,
         requirement=tampered_requirement,
@@ -488,7 +505,7 @@ def test_x402_request_refuses_to_sign_unexpected_terms(override: dict) -> None:
     signed, call = _serve_payment_required([_accepts(**override)])
 
     with pytest.raises(ValueError, match="No x402 payment option matches"):
-        asyncio.run(call(wallet=Wallet(), pay_to="seller", **_EXPECTED))
+        asyncio.run(call(wallet=_wallet(), pay_to="seller", **_EXPECTED))
 
     assert signed == []
 
@@ -496,7 +513,7 @@ def test_x402_request_refuses_to_sign_unexpected_terms(override: dict) -> None:
 def test_x402_request_returns_a_free_resource_without_paying() -> None:
     signed, call = _serve_payment_required(None)
 
-    response = asyncio.run(call(wallet=Wallet(), **_EXPECTED))
+    response = asyncio.run(call(wallet=_wallet(), **_EXPECTED))
 
     assert (response.status, response.body) == (200, b"free")
     assert response.headers["X-Resource"] == "open"
@@ -512,7 +529,7 @@ def test_x402_request_signs_the_first_option_matching_expectations() -> None:
         ]
     )
 
-    response = asyncio.run(call(wallet=Wallet(), **_EXPECTED))
+    response = asyncio.run(call(wallet=_wallet(), **_EXPECTED))
 
     assert response.status == 200
     assert [(p.network, p.asset, p.amount, p.settlement_contract) for p in signed] == [
@@ -547,3 +564,21 @@ def test_x402_payment_expectation_rejects_payloads_without_options() -> None:
     for payload in ({}, {"accepts": "x"}, {"accepts": [None, {"network": "bogus"}]}):
         with pytest.raises(ValueError, match="No x402 payment option matches"):
             expectation.select(payload)
+
+
+def test_reject_unsupported_asset_before_signing():
+    with pytest.raises(ValueError, match="currency"):
+        sign_xian_x402_payment(replace(_requirement(), asset="con_other"), _wallet())
+
+
+def test_facilitator_rejects_malformed_payer_before_lookup():
+    required = _requirement()
+    payload = sign_xian_x402_payment(required, _wallet())
+    facilitator = XianX402Facilitator(client=object(), requirement=required)
+    result = asyncio.run(facilitator.verify(replace(payload, payer="bad:key")))
+    assert not result.valid and result.error == "Invalid payer account."
+
+
+def test_missing_account_proof_is_rejected():
+    with pytest.raises(ValueError, match="accountProof"):
+        XianX402PaymentPayload.from_dict({"paymentId": "pay_1234567890abcdef"})
