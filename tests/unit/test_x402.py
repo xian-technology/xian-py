@@ -653,3 +653,17 @@ def test_seller_retries_only_the_same_payment_and_terms(monkeypatch):
 def test_requirement_requires_a_token_contract_name(name):
     with pytest.raises(ValueError, match="asset"):
         replace(_requirement(), asset=name)
+
+
+# The reference settlement emits resource and pay_to in its event; the VM refuses
+# an event string above 1024 UTF-8 bytes, so a longer term can never settle.
+@pytest.mark.parametrize("field", ["resource", "pay_to"])
+@pytest.mark.parametrize(
+    "fits, too_long",
+    [("h" * 1024, "h" * 1025), ("é" * 512, "é" * 512 + "h")],
+    ids=["ascii", "utf8"],
+)
+def test_requirement_terms_fit_the_settlement_event(field, fits, too_long):
+    assert getattr(replace(_requirement(), **{field: fits}), field) == fits
+    with pytest.raises(ValueError, match=f"{field} must fit"):
+        replace(_requirement(), **{field: too_long})

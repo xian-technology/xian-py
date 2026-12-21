@@ -88,6 +88,17 @@ def chain_id_from_xian_network(network: str) -> str:
     return network[len(prefix) :]
 
 
+# The reference settlement emits these terms; the VM refuses a longer event argument.
+SETTLEMENT_EVENT_TEXT_BYTES = 1024
+
+
+def _require_event_text(name: str, value: str) -> None:
+    if not value:
+        raise ValueError(f"{name} is required.")
+    if len(value.encode("utf-8")) > SETTLEMENT_EVENT_TEXT_BYTES:
+        raise ValueError(f"{name} must fit the settlement event (1024 UTF-8 bytes).")
+
+
 def _offered_requirements(payment_required: dict[str, Any]) -> list[Any]:
     """The payment options a 402 challenge offers; anything but a list offers none."""
     accepts = payment_required.get("accepts") or payment_required.get("paymentDetails")
@@ -144,10 +155,8 @@ class XianX402PaymentRequirement:
         chain_id_from_xian_network(self.network)
         if not isinstance(self.asset, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", self.asset):
             raise ValueError("asset must be a token contract name.")
-        if not self.pay_to:
-            raise ValueError("pay_to is required.")
-        if not self.resource:
-            raise ValueError("resource is required.")
+        for name in ("pay_to", "resource"):
+            _require_event_text(name, getattr(self, name))
         if not self.settlement_contract:
             raise ValueError("settlement_contract is required.")
         object.__setattr__(self, "amount", canonical_amount(self.amount))
