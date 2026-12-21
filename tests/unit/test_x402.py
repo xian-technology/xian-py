@@ -56,10 +56,27 @@ def test_canonical_amount_rejects_floats_for_exact_payments() -> None:
     assert amount_for_contract("10") == 10
     assert amount_for_contract("0.001") == Decimal("0.001")
     assert canonical_permit_amount("0.000") == "0"
-    assert canonical_permit_amount(100.0) == "100"
 
     with pytest.raises(TypeError):
         canonical_amount(0.1)
+
+
+@pytest.mark.parametrize("value", [100.0, 0.1 + 0.2])
+def test_permit_messages_refuse_binary_floats_the_call_cannot_carry(value: float) -> None:
+    """A float permit would sign text (``0.30000000000000004``) no transaction can submit."""
+    with pytest.raises(TypeError):
+        canonical_permit_amount(value)
+    with pytest.raises(TypeError):
+        construct_permit_authorizer_message(
+            token_contract="currency",
+            owner="a" * 64,
+            spender="con_settlement",
+            value=value,
+            deadline="2030-01-01 00:00:00",
+            authorizer_contract="permit_authorizer",
+            chain_id="xian-local-1",
+            nonce=0,
+        )
 
 
 def test_payment_required_header_round_trips() -> None:

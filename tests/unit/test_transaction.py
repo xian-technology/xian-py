@@ -10,6 +10,7 @@ import pytest
 from xian_runtime_types.decimal import ContractingDecimal
 
 from xian_py.exception import (
+    AbciError,
     RpcError,
     TransactionError,
     TransportError,
@@ -84,10 +85,11 @@ class _FakeClientSession:
         return self.post_responses.pop(0)
 
 
-def test_get_nonce_async_returns_zero_for_empty_response() -> None:
+@pytest.mark.parametrize("value", ["AA==", None])
+def test_get_nonce_async_returns_zero_for_empty_response(value) -> None:
     fake_session = _FakeClientSession(
         post_responses=[
-            _FakeResponse({"result": {"response": {"value": "AA=="}}}),
+            _FakeResponse({"result": {"response": {"value": value}}}),
         ]
     )
 
@@ -111,6 +113,30 @@ def test_get_nonce_async_decodes_nonce_value() -> None:
         nonce = asyncio.run(get_nonce_async("http://node", "abc123"))
 
     assert nonce == 7
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        _b64("-5"),
+        _b64("1.5"),
+        _b64(" 7 "),
+        _b64("1_000"),
+        _b64("\u0661"),
+        _b64("07"),
+        _b64(""),
+        7,
+    ],
+)
+def test_get_nonce_async_refuses_a_noncanonical_nonce(value) -> None:
+    # A nonce is a canonical unsigned integer; anything else is a broken answer.
+    fake_session = _FakeClientSession(
+        post_responses=[_FakeResponse({"result": {"response": {"code": 0, "value": value}}})]
+    )
+
+    with patch("xian_py.transaction.aiohttp.ClientSession", return_value=fake_session):
+        with pytest.raises(AbciError, match="Malformed nonce"):
+            asyncio.run(get_nonce_async("http://node", "abc123"))
 
 
 def test_simulate_tx_async_decodes_successful_response() -> None:

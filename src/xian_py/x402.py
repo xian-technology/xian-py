@@ -52,15 +52,7 @@ def is_valid_payment_id(value: str) -> bool:
     return bool(PAYMENT_ID_PATTERN.fullmatch(value))
 
 
-def _canonical_decimal_text(
-    value: object,
-    *,
-    allow_zero: bool,
-    reject_float: bool,
-) -> str:
-    if isinstance(value, float) and not reject_float:
-        # Legacy permit callers supplied floats. Preserve that API only for permit messages.
-        value = str(value)
+def _canonical_decimal_text(value: object, *, allow_zero: bool) -> str:
     text = canonical_fixed(value)
     if text.startswith("-") or (text == "0" and not allow_zero):
         raise ValueError(
@@ -70,19 +62,11 @@ def _canonical_decimal_text(
 
 
 def canonical_amount(value: object) -> str:
-    return _canonical_decimal_text(
-        value,
-        allow_zero=False,
-        reject_float=True,
-    )
+    return _canonical_decimal_text(value, allow_zero=False)
 
 
 def canonical_permit_amount(value: object) -> str:
-    return _canonical_decimal_text(
-        value,
-        allow_zero=True,
-        reject_float=False,
-    )
+    return _canonical_decimal_text(value, allow_zero=True)
 
 
 def amount_for_contract(value: object) -> int | Decimal:

@@ -329,13 +329,18 @@ async def get_nonce_async(
     except Exception as e:
         raise XianException(e) from e
 
-    value = data["result"]["response"]["value"]
+    value = data["result"]["response"].get("value")
 
     # Data is None
-    if value == "AA==":
+    if value in (None, "AA=="):
         return 0
 
-    nonce = decode_str(value)
+    try:
+        nonce = decode_str(value)
+    except (TypeError, ValueError):
+        nonce = None
+    if nonce is None or not re.fullmatch(r"0|[1-9][0-9]*", nonce):
+        raise AbciError("Malformed nonce response", details={"address": address})
     return int(nonce)
 
 
