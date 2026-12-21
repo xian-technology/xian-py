@@ -18,7 +18,7 @@ into ordinary software workflows.
     projected read model
   - `workflow_backend/`: shared workflow/state-machine backend with processor
     and projector workers
-  - `x402_exact/`: HTTP 402 pay-per-request flow with XSC-006 token settlement
+  - `x402_exact/`: HTTP 402 pay-per-request flow with XSC-002 token settlement
 
 ## What These Examples Demonstrate
 

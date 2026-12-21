@@ -580,7 +580,7 @@ class XianX402Facilitator:
                 valid=False,
                 payer=payload.payer,
                 payment_id=payload.payment_id,
-                error="Token must support XSC-006 and delegated transfers.",
+                error="Token must support XSC-002 and delegated transfers.",
             )
         return checked
 

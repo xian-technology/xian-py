@@ -26,7 +26,7 @@ async def main() -> None:
             raise ValueError("A registered buyer and XIAN_ACTIVE_BACKUP are required.")
         wallet = wallet.with_committed_policy(policy, record)
         if not await supports_x402_token(client, asset=asset, settlement_contract=settlement):
-            raise ValueError("Payment requires an XSC-006 token with delegated transfers.")
+            raise ValueError("Payment requires an XSC-002 token with delegated transfers.")
         nonce = await client.get_state(asset, "permit_nonces", wallet.public_key)
     response = await x402_request(
         "GET",

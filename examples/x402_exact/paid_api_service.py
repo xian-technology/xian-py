@@ -32,7 +32,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Xian x402 Paid API Example",
-    description="Protected API resource that charges through XSC-006 exact payments.",
+    description="Protected API resource that charges through XSC-002 exact payments.",
     lifespan=lifespan,
 )
 

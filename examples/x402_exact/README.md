@@ -1,6 +1,6 @@
 # Xian x402 Exact Example
 
-This example accepts native XIAN or any XSC-006 fungible token that transfers the exact quoted amount.
+This example accepts native XIAN or any XSC-002 fungible token that transfers the exact quoted amount.
 
 1. the seller API returns `402 Payment Required`
 2. the registered buyer signs one token permit bound to the exact purchase

@@ -579,7 +579,7 @@ def test_facilitator_rejects_plain_token_before_submission():
     client = _FakeClient(wallet)
     signed = sign_xian_x402_payment(required, wallet)
     result = asyncio.run(XianX402Facilitator(client=client, requirement=required).settle(signed))
-    assert not result.success and "XSC-006" in result.error
+    assert not result.success and "XSC-002" in result.error
     assert client.fake_contract.calls == []
 
 

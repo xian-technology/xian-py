@@ -124,7 +124,7 @@ def settle(
         deadline=str(deadline_time),
         settlement_contract=settlement_contract,
     )
-    assert supports_token(token_contract), "Token must support XSC-006 and delegated transfers."
+    assert supports_token(token_contract), "Token must support XSC-002 and delegated transfers."
     token = importlib.import_module(token_contract)
     # Reserve this token's ID before calling out. A failed payment rolls back the record.
     payments[token_contract, payment_id] = {

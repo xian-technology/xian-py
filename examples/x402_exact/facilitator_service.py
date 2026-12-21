@@ -28,7 +28,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Xian x402 Facilitator Example",
-    description="Verifies and settles Xian x402 exact payments using XSC-006 tokens.",
+    description="Verifies and settles Xian x402 exact payments using XSC-002 tokens.",
     lifespan=lifespan,
 )
 
