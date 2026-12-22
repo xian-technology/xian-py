@@ -318,6 +318,11 @@ hash to confirm the original call's outcome. If a retry returned a CheckTx
 rejection after an earlier response was lost, `admission` can report that
 rejection alongside a receipt confirming execution of the original attempt.
 
+Send with one client instance per key. Two clients or processes that make the
+same call at the same moment can read the same nonce and sign the very same
+transaction. The chain runs it once, and both calls report that one receipt.
+Compare the transaction hashes when two equal payments must both happen.
+
 If a broadcast response contains a hash that differs from the signed bytes,
 the SDK raises `RpcError`. Look up the local hash in `details["tx_hash"]`
 before sending again. A mismatched response leaves execution uncertain.
