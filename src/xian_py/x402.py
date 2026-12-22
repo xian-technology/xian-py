@@ -26,6 +26,7 @@ from xian_py.permits import (
     construct_permit_message,
     field_digest,
     normalize_contract_time,
+    parse_contract_time,
 )
 from xian_py.permits import (
     canonical_permit_amount as canonical_permit_amount,
@@ -75,11 +76,7 @@ def amount_for_contract(value: object) -> int | Decimal:
 
 def contract_deadline(seconds_from_now: int = 300) -> str:
     deadline = datetime.now(timezone.utc) + timedelta(seconds=seconds_from_now)
-    return deadline.strftime("%Y-%m-%d %H:%M:%S")
-
-
-def parse_contract_time(value: str) -> datetime:
-    return datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
+    return normalize_contract_time(deadline)
 
 
 def xian_network_id(chain_id: str) -> str:

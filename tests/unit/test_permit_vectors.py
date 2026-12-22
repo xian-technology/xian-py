@@ -44,6 +44,7 @@ ACCEPTED = {
     "token factory contract": {"token_contract": "con_token_abc", "chain_id": "xian-testnet-13"},
     "aware deadline": {"deadline": {"iso": "2099-12-31T23:59:59.750+02:00"}},
     "utc deadline": {"deadline": {"iso": "2099-06-01T12:30:45Z"}},
+    "earliest year": {"deadline": "1000-01-01 00:00:00"},
 }
 REJECTED = {
     "negative amount": {"value": "-1"},
@@ -56,6 +57,11 @@ REJECTED = {
     "impossible date": {"deadline": "2099-02-30 00:00:00"},
     "iso separator": {"deadline": "2099-01-01T00:00:00"},
     "hour 24": {"deadline": "2099-01-01 24:00:00"},
+    "unpadded date": {"deadline": "2099-1-1 00:00:00"},
+    "unpadded time": {"deadline": "2099-01-01 0:0:0"},
+    "double space": {"deadline": "2099-01-01  00:00:00"},
+    "year below 1000": {"deadline": "0999-01-01 00:00:00"},
+    "year 999 instant": {"deadline": {"iso": "0999-01-01T00:00:00+00:00"}},
     "unpaired surrogate": {"context": "\ud800"},
 }
 

@@ -244,6 +244,20 @@
     "context": ""
    },
    "message": "xian-permit-v3:52ce2e2275de861d67f59e5d2a7ad49cd49df08b8ccfc7daf5470216690bbe5c:1bf773dada3c0279f535cd54c1e3a70fadde565abe64d5d80868f29cdee69b19:2652ea9dc6f6a8fb1594905b1548e998c906f2d35b9f64e468c06603316e9c67:0a429120d19b32bb8f104723ef7cab5616cfac616473d313c6e0c29046a0aaa9:cfc5bb464d7ba8f445ebebf4d8a0883693fb1372f1ea715d73915fe47b70da35:8a3667651720d4425e5f0703878e3df9f2475fe7c4827d3d2b0b75b5824ccdec:5a6a879022562e9f112cdad6f6fb88ccaf6a6f2299e0cb6d5afd2aea6cc540e4:b3ee7c339ab8184541b883aab56a8b9fafa42f74817d49764b43d77087a62766"
+  },
+  {
+   "name": "earliest year",
+   "terms": {
+    "chain_id": "xian-local-1",
+    "token_contract": "currency",
+    "owner": "abababababababababababababababababababababababababababababababab",
+    "spender": "con_dex",
+    "value": "2.5",
+    "deadline": "1000-01-01 00:00:00",
+    "nonce": "0",
+    "context": ""
+   },
+   "message": "xian-permit-v3:52ce2e2275de861d67f59e5d2a7ad49cd49df08b8ccfc7daf5470216690bbe5c:1bf773dada3c0279f535cd54c1e3a70fadde565abe64d5d80868f29cdee69b19:2652ea9dc6f6a8fb1594905b1548e998c906f2d35b9f64e468c06603316e9c67:0a429120d19b32bb8f104723ef7cab5616cfac616473d313c6e0c29046a0aaa9:cfc5bb464d7ba8f445ebebf4d8a0883693fb1372f1ea715d73915fe47b70da35:0d82748a93b130e9ca54a42c0da86ba196aa9e1cf3fcd7a9f541ac0554ac1c7d:5a6a879022562e9f112cdad6f6fb88ccaf6a6f2299e0cb6d5afd2aea6cc540e4:b3ee7c339ab8184541b883aab56a8b9fafa42f74817d49764b43d77087a62766"
   }
  ],
  "rejected": [
@@ -373,6 +387,73 @@
     "spender": "con_dex",
     "value": "2.5",
     "deadline": "2099-01-01 24:00:00",
+    "nonce": "0",
+    "context": ""
+   }
+  },
+  {
+   "name": "unpadded date",
+   "terms": {
+    "chain_id": "xian-local-1",
+    "token_contract": "currency",
+    "owner": "abababababababababababababababababababababababababababababababab",
+    "spender": "con_dex",
+    "value": "2.5",
+    "deadline": "2099-1-1 00:00:00",
+    "nonce": "0",
+    "context": ""
+   }
+  },
+  {
+   "name": "unpadded time",
+   "terms": {
+    "chain_id": "xian-local-1",
+    "token_contract": "currency",
+    "owner": "abababababababababababababababababababababababababababababababab",
+    "spender": "con_dex",
+    "value": "2.5",
+    "deadline": "2099-01-01 0:0:0",
+    "nonce": "0",
+    "context": ""
+   }
+  },
+  {
+   "name": "double space",
+   "terms": {
+    "chain_id": "xian-local-1",
+    "token_contract": "currency",
+    "owner": "abababababababababababababababababababababababababababababababab",
+    "spender": "con_dex",
+    "value": "2.5",
+    "deadline": "2099-01-01  00:00:00",
+    "nonce": "0",
+    "context": ""
+   }
+  },
+  {
+   "name": "year below 1000",
+   "terms": {
+    "chain_id": "xian-local-1",
+    "token_contract": "currency",
+    "owner": "abababababababababababababababababababababababababababababababab",
+    "spender": "con_dex",
+    "value": "2.5",
+    "deadline": "0999-01-01 00:00:00",
+    "nonce": "0",
+    "context": ""
+   }
+  },
+  {
+   "name": "year 999 instant",
+   "terms": {
+    "chain_id": "xian-local-1",
+    "token_contract": "currency",
+    "owner": "abababababababababababababababababababababababababababababababab",
+    "spender": "con_dex",
+    "value": "2.5",
+    "deadline": {
+     "iso": "0999-01-01T00:00:00+00:00"
+    },
     "nonce": "0",
     "context": ""
    }
