@@ -580,7 +580,8 @@ up to its `max_response_bytes` argument (default 32 MiB).
 - sign, verify, settle and retry x402 exact payments in `currency` or another
   XSC-002 token. Use `supports_x402_token` to check the interface before
   signing. `x402_request` only signs offers matching the requested chain,
-  token, settlement contract and maximum amount
+  token, settlement contract and maximum amount. It never forwards the signed
+  payment to another origin: such a redirect raises `TransportError`
 - build SQLite-backed read models with the shared projector primitives, using
   WebSocket wakeups and BDS cursor reconciliation
 
