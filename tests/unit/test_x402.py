@@ -489,6 +489,69 @@ _EXPECTED = {
 }
 
 
+@pytest.mark.parametrize("status", [302, 307])
+@pytest.mark.parametrize("same_origin", [True, False])
+def test_x402_request_keeps_the_payment_on_its_origin(status: int, same_origin: bool) -> None:
+    """A redirect of the paid request must not hand the permit to another server."""
+    from aiohttp import ClientSession, web
+
+    from xian_py import PAYMENT_SIGNATURE_HEADER, x402_request
+    from xian_py.exception import TransportError
+
+    received: list[bool] = []
+    session_calls: list[str] = []
+
+    async def target(request: web.Request) -> web.Response:
+        received.append(PAYMENT_SIGNATURE_HEADER in request.headers)
+        return web.Response(text="paid")
+
+    async def run():
+        ports: list[int] = []
+
+        async def shop(request: web.Request) -> web.Response:
+            if PAYMENT_SIGNATURE_HEADER not in request.headers:
+                offer = {"x402Version": 2, "accepts": [_accepts()], "extensions": {}}
+                return web.json_response(offer, status=402)
+            port = ports[0 if same_origin else 1]
+            location = f"http://127.0.0.1:{port}/target"
+            return web.Response(status=status, headers={"Location": location})
+
+        async def log(request, handler):
+            session_calls.append(request.url.path)
+            return await handler(request)
+
+        runners = []
+        for _ in range(2):
+            app = web.Application()
+            app.router.add_get("/", shop)
+            app.router.add_get("/target", target)
+            runners.append(web.AppRunner(app))
+            await runners[-1].setup()
+            await web.TCPSite(runners[-1], "127.0.0.1", 0).start()
+            ports.append(runners[-1].addresses[0][1])
+        try:
+            async with ClientSession(middlewares=(log,)) as session:
+                return await x402_request(
+                    "GET",
+                    f"http://127.0.0.1:{ports[0]}/",
+                    session=session,
+                    wallet=_wallet(),
+                    **_EXPECTED,
+                )
+        finally:
+            for runner in runners:
+                await runner.cleanup()
+
+    if same_origin:
+        assert asyncio.run(run()).body == b"paid"
+        assert received == [True]
+    else:
+        with pytest.raises(TransportError, match="Refused to forward an x402 payment"):
+            asyncio.run(run())
+        assert received == []
+    assert session_calls == ["/", "/", "/target"]
+
+
 def test_x402_request_requires_explicit_payment_expectations() -> None:
     from xian_py import x402_request
 

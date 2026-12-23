@@ -19,6 +19,7 @@ from xian_accounts.hybrid import (
 )
 
 from xian_py.config import MAX_RESPONSE_BYTES, MAX_X402_CHALLENGE_BYTES
+from xian_py.exception import TransportError
 from xian_py.hybrid import HybridWallet
 from xian_py.models import TransactionSubmission
 from xian_py.permits import (
@@ -699,6 +700,23 @@ class XianX402PaymentExpectation:
         )
 
 
+def _stay_on(origin: str) -> aiohttp.ClientMiddlewareType:
+    """Refuse every request, including each redirect, that leaves ``origin``."""
+
+    async def middleware(
+        request: aiohttp.ClientRequest, handler: aiohttp.ClientHandlerType
+    ) -> aiohttp.ClientResponse:
+        target = str(request.url.origin())
+        if target != origin:
+            raise TransportError(
+                f"Refused to forward an x402 payment from {origin} to {target}",
+                details={"origin": origin, "redirect_origin": target},
+            )
+        return await handler(request)
+
+    return middleware
+
+
 async def x402_request(
     method: str,
     url: str,
@@ -720,7 +738,8 @@ async def x402_request(
     The server chooses the payment option, so the buyer must name the chain,
     token, settlement contract (the permit spender) and maximum amount it
     accepts; ``pay_to`` optionally pins the recipient. Options outside those
-    terms are never signed. A 402 challenge body over
+    terms are never signed. The signed payment is not forwarded to another
+    origin: such a redirect raises ``TransportError``. A 402 challenge body over
     ``MAX_X402_CHALLENGE_BYTES`` and a resource body over ``max_response_bytes``
     raise ``ResponseTooLargeError``.
     """
@@ -755,6 +774,8 @@ async def x402_request(
                 )
 
             payment_required = _payment_required_from_response(response.headers, body)
+            requested = response.history[0] if response.history else response
+            origin = str(requested.url.origin())
 
         requirement = expectation.select(payment_required)
 
@@ -765,11 +786,16 @@ async def x402_request(
         )
         retry_headers = dict(request_headers)
         retry_headers[PAYMENT_SIGNATURE_HEADER] = payment_payload.to_header()
+        # A request's middlewares replace the session's, so keep those that applied.
+        middlewares = request_kwargs.pop("middlewares", None)
+        if middlewares is None:
+            middlewares = session._middlewares
 
         async with session.request(
             method,
             url,
             headers=retry_headers,
+            middlewares=(*middlewares, _stay_on(origin)),
             **request_kwargs,
         ) as retry_response:
             retry_body = await read_limited_body(retry_response, max_response_bytes)
