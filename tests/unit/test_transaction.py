@@ -3,7 +3,7 @@ import base64
 import hashlib
 import json
 from decimal import Decimal
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
@@ -190,6 +190,49 @@ def test_simulate_tx_async_encodes_runtime_numeric_values() -> None:
     encoded_payload = url.split("/simulate_tx/", 1)[1].split('"', 1)[0]
     decoded_payload = json.loads(bytes.fromhex(encoded_payload).decode("utf-8"))
     assert decoded_payload["kwargs"]["amount"] == {"__fixed__": "12.5"}
+
+
+FULL_NODE = {
+    "status": 1,
+    "chi_used": 0,
+    "result": "Simulation capacity exceeded on this node; retry later",
+}
+
+
+def _simulate(*answers: dict) -> tuple[dict, list, list]:
+    """Simulate against a node that gives ``answers``; the result, the calls and the waits."""
+    session = _FakeClientSession(
+        post_responses=[
+            _FakeResponse({"result": {"response": {"code": 0, "value": _b64(json.dumps(answer))}}})
+            for answer in answers
+        ]
+    )
+    wait = AsyncMock()
+    with (
+        patch("xian_py.transaction.aiohttp.ClientSession", return_value=session),
+        patch("xian_py.transaction.asyncio.sleep", wait),
+    ):
+        result = asyncio.run(simulate_tx_async("http://node", {"contract": "currency"}))
+    return result, session.calls, [call.args[0] for call in wait.await_args_list]
+
+
+def test_simulate_tx_async_asks_a_full_node_again() -> None:
+    done = {"status": 0, "chi_used": 7}
+    result, calls, waits = _simulate(FULL_NODE, FULL_NODE, done)
+    assert (result, len(calls), waits) == (done, 3, [0.1, 0.2])
+
+
+def test_simulate_tx_async_gives_up_on_a_node_that_stays_full() -> None:
+    result, calls, waits = _simulate(*[FULL_NODE] * 4)
+    assert result == FULL_NODE
+    assert len(calls) == 4
+    assert waits == [0.1, 0.2, 0.4]
+
+
+def test_simulate_tx_async_returns_every_other_failure_at_once() -> None:
+    failed = {"status": 1, "chi_used": 9, "result": "Not enough coins to send."}
+    result, calls, waits = _simulate(failed)
+    assert (result, len(calls), waits) == (failed, 1, [])
 
 
 def test_simulate_tx_async_wraps_error_response() -> None:

@@ -5,6 +5,7 @@ This module provides low-level async helpers. Use `Xian` for the supported
 synchronous client surface.
 """
 
+import asyncio
 import hashlib
 import json
 import re
@@ -441,6 +442,12 @@ def normalize_transaction_payload(payload: dict, *, vm_profile: str = DEFAULT_VM
     return format_dictionary(payload)
 
 
+# A node simulates only a few calls at once (two by default) and refuses more
+# with this result.
+_FULL_NODE_ANSWER = "Simulation capacity exceeded on this node; retry later"
+_FULL_NODE_DELAYS_SECONDS = (0.1, 0.2, 0.4)
+
+
 async def simulate_tx_async(
     node_url: str,
     payload: dict,
@@ -449,9 +456,36 @@ async def simulate_tx_async(
     max_response_bytes: int = MAX_RESPONSE_BYTES,
     vm_profile: str = DEFAULT_VM_PROFILE,
 ) -> dict:
-    """Estimate the amount of chi a tx will cost"""
+    """Estimate the amount of chi a tx will cost.
+
+    Asks a node without room for the simulation up to three more times."""
     encoded = encode_wire(payload, vm_profile=vm_profile).encode().hex()
 
+    async def ask() -> dict:
+        return await _request_simulation(
+            node_url,
+            encoded,
+            session=session,
+            max_response_bytes=max_response_bytes,
+            vm_profile=vm_profile,
+        )
+
+    for delay in _FULL_NODE_DELAYS_SECONDS:
+        simulation = await ask()
+        if simulation.get("status") != 1 or simulation.get("result") != _FULL_NODE_ANSWER:
+            return simulation
+        await asyncio.sleep(delay)
+    return await ask()
+
+
+async def _request_simulation(
+    node_url: str,
+    encoded: str,
+    *,
+    session: aiohttp.ClientSession | None,
+    max_response_bytes: int,
+    vm_profile: str,
+) -> dict:
     try:
         data = await abci_query_async(
             node_url,
