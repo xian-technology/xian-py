@@ -12,6 +12,7 @@ from xian_py.application_clients import (
 )
 from xian_py.chi import (
     CHI_ESTIMATE_MARGIN,
+    CLAIM_UNBOND_CHI_MARGIN,
     MAX_TX_CHI,
     WITHDRAWAL_CHI_MARGIN,
     chi_estimate_margin,
@@ -106,6 +107,7 @@ from xian_py.xian_async import XianAsync
 __all__ = [
     "AbciError",
     "CHI_ESTIMATE_MARGIN",
+    "CLAIM_UNBOND_CHI_MARGIN",
     "MAX_RESPONSE_BYTES",
     "MAX_TX_CHI",
     "MAX_X402_CHALLENGE_BYTES",

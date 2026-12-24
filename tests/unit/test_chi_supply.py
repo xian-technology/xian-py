@@ -6,6 +6,7 @@ import pytest
 import xian_py.transaction as tr
 from xian_py import (
     CHI_ESTIMATE_MARGIN,
+    CLAIM_UNBOND_CHI_MARGIN,
     MAX_TX_CHI,
     WITHDRAWAL_CHI_MARGIN,
     TransactionError,
@@ -16,9 +17,9 @@ from xian_py import (
 )
 
 WITHDRAWALS = [
-    ("validators", "undelegate"),
-    ("validators", "unbond_self"),
-    ("validators", "claim_unbond"),
+    ("undelegate", 20),
+    ("unbond_self", 20),
+    ("claim_unbond", 120),
 ]
 
 
@@ -36,17 +37,17 @@ def test_chi_to_supply_never_exceeds_the_per_transaction_cap() -> None:
     assert chi_to_supply(MAX_TX_CHI) == MAX_TX_CHI
 
 
-@pytest.mark.parametrize(("contract", "function"), WITHDRAWALS)
-def test_a_validator_withdrawal_gets_the_larger_margin(contract, function) -> None:
-    assert WITHDRAWAL_CHI_MARGIN == 120
-    assert chi_estimate_margin(contract, function) == 120
-    assert chi_to_supply(4968, contract, function) == 5088
-    assert chi_to_supply(MAX_TX_CHI - 119, contract, function) == MAX_TX_CHI
+@pytest.mark.parametrize(("function", "margin"), WITHDRAWALS)
+def test_a_validator_withdrawal_gets_its_own_margin(function, margin) -> None:
+    assert (WITHDRAWAL_CHI_MARGIN, CLAIM_UNBOND_CHI_MARGIN) == (20, 120)
+    assert chi_estimate_margin("validators", function) == margin
+    assert chi_to_supply(4968, "validators", function) == 4968 + margin
+    assert chi_to_supply(MAX_TX_CHI - margin + 1, "validators", function) == MAX_TX_CHI
 
 
 @pytest.mark.parametrize(
     ("contract", "function"),
-    [("validators", "delegate"), ("con_other", "undelegate"), ("currency", "transfer")],
+    [("validators", "delegate"), ("con_other", "claim_unbond"), ("currency", "transfer")],
 )
 def test_other_calls_keep_the_small_margin(contract, function) -> None:
     assert chi_estimate_margin(contract, function) == CHI_ESTIMATE_MARGIN
@@ -89,13 +90,13 @@ def test_send_tx_supplies_the_estimate_plus_the_margin() -> None:
     assert result.chi_supplied == 257
 
 
-@pytest.mark.parametrize("call", WITHDRAWALS)
-def test_send_tx_supplies_the_larger_margin_for_a_withdrawal(call) -> None:
+@pytest.mark.parametrize(("function", "margin"), WITHDRAWALS)
+def test_send_tx_supplies_the_margin_of_a_withdrawal(function, margin) -> None:
     client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
 
-    result, *_ = _send(client, {"chi_used": 4968, "status": 0}, call=call)
+    result, *_ = _send(client, {"chi_used": 4968, "status": 0}, call=("validators", function))
 
-    assert result.chi_supplied == 5088
+    assert result.chi_supplied == 4968 + margin
 
 
 def test_send_tx_keeps_an_explicit_chi_untouched() -> None:

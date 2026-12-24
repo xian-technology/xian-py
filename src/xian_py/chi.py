@@ -12,15 +12,17 @@ from xian_py.exception import TransactionError
 # margin costs the sender at most one chi.
 CHI_ESTIMATE_MARGIN = 2
 
-# Chi added for the calls that change a validator's withdrawal queue. The queue
-# is sorted by unlock time, so other withdrawals that land first can move the
-# entry: each level it moves costs about 58 chi. Measured on 24 December 2026:
-# starting a withdrawal needs at most 116 more, claiming one rarely up to 225.
-WITHDRAWAL_CHI_MARGIN = 120
-_WITHDRAWAL_CALLS = {
-    ("validators", "undelegate"),
-    ("validators", "unbond_self"),
-    ("validators", "claim_unbond"),
+# Chi added for the calls that change a validator's withdrawal queue, which is
+# sorted by unlock time. Measured on 24 December 2026 with withdrawal periods of
+# 1 to 14 days: a new withdrawal waits at the end of the queue and needs at most
+# 12 chi more when others land first. A claim takes an entry out, which moves
+# another one: about 58 chi per level, almost always below 120.
+WITHDRAWAL_CHI_MARGIN = 20
+CLAIM_UNBOND_CHI_MARGIN = 120
+_CALL_MARGINS = {
+    ("validators", "undelegate"): WITHDRAWAL_CHI_MARGIN,
+    ("validators", "unbond_self"): WITHDRAWAL_CHI_MARGIN,
+    ("validators", "claim_unbond"): CLAIM_UNBOND_CHI_MARGIN,
 }
 
 # The chain's per-transaction chi cap (genesis fee policy ``max_tx_chi``).
@@ -30,9 +32,7 @@ MAX_TX_CHI = 200_000
 
 def chi_estimate_margin(contract: str | None = None, function: str | None = None) -> int:
     """The chi to add to the estimate of a call to ``contract.function``."""
-    if (contract, function) in _WITHDRAWAL_CALLS:
-        return WITHDRAWAL_CHI_MARGIN
-    return CHI_ESTIMATE_MARGIN
+    return _CALL_MARGINS.get((contract, function), CHI_ESTIMATE_MARGIN)
 
 
 def chi_to_supply(estimated: int, contract: str | None = None, function: str | None = None) -> int:
