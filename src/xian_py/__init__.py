@@ -10,7 +10,13 @@ from xian_py.application_clients import (
     StateKeyClient,
     TokenClient,
 )
-from xian_py.chi import CHI_ESTIMATE_MARGIN, MAX_TX_CHI, chi_to_supply
+from xian_py.chi import (
+    CHI_ESTIMATE_MARGIN,
+    MAX_TX_CHI,
+    WITHDRAWAL_CHI_MARGIN,
+    chi_estimate_margin,
+    chi_to_supply,
+)
 from xian_py.config import (
     MAX_RESPONSE_BYTES,
     MAX_X402_CHALLENGE_BYTES,
@@ -153,6 +159,7 @@ __all__ = [
     "WatcherConfig",
     "Xian",
     "XianAsync",
+    "WITHDRAWAL_CHI_MARGIN",
     "XianClientConfig",
     "StateKeyClient",
     "TokenClient",
@@ -169,6 +176,7 @@ __all__ = [
     "canonical_amount",
     "canonical_permit_amount",
     "chain_id_from_xian_network",
+    "chi_estimate_margin",
     "chi_to_supply",
     "contract_deadline",
     "construct_payment_message",

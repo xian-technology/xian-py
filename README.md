@@ -293,8 +293,11 @@ per-transaction cap `MAX_TX_CHI` (200,000); an estimate above the cap raises
 always wins unchanged. The margin covers a transaction that lands between
 the estimate and execution and grows a stored value by a byte, which costs one
 chi more; a paid transaction pays half of the chi it leaves unused, so the
-margin costs at most one chi. A generous explicit `chi` pays half of its unused
-budget.
+margin costs at most one chi. Withdrawals from a validator (`undelegate`,
+`unbond_self`, `claim_unbond`) get `WITHDRAWAL_CHI_MARGIN` (120 chi) instead,
+because other withdrawals can move their place in the queue; pass the call, as
+in `chi_to_supply(estimated, contract, function)`. A generous explicit `chi`
+pays half of its unused budget.
 If the state changes more than that (for example a pool moved or a recipient
 was created), the transaction can still run out of chi and fails with
 `Out of chi.`; estimate again and resubmit. Automatic sends simulate with

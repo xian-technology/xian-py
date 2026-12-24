@@ -7,11 +7,19 @@ import xian_py.transaction as tr
 from xian_py import (
     CHI_ESTIMATE_MARGIN,
     MAX_TX_CHI,
+    WITHDRAWAL_CHI_MARGIN,
     TransactionError,
     Wallet,
     XianAsync,
+    chi_estimate_margin,
     chi_to_supply,
 )
+
+WITHDRAWALS = [
+    ("validators", "undelegate"),
+    ("validators", "unbond_self"),
+    ("validators", "claim_unbond"),
+]
 
 
 def test_chi_to_supply_adds_the_fixed_margin_to_the_estimate() -> None:
@@ -28,15 +36,34 @@ def test_chi_to_supply_never_exceeds_the_per_transaction_cap() -> None:
     assert chi_to_supply(MAX_TX_CHI) == MAX_TX_CHI
 
 
+@pytest.mark.parametrize(("contract", "function"), WITHDRAWALS)
+def test_a_validator_withdrawal_gets_the_larger_margin(contract, function) -> None:
+    assert WITHDRAWAL_CHI_MARGIN == 120
+    assert chi_estimate_margin(contract, function) == 120
+    assert chi_to_supply(4968, contract, function) == 5088
+    assert chi_to_supply(MAX_TX_CHI - 119, contract, function) == MAX_TX_CHI
+
+
+@pytest.mark.parametrize(
+    ("contract", "function"),
+    [("validators", "delegate"), ("con_other", "undelegate"), ("currency", "transfer")],
+)
+def test_other_calls_keep_the_small_margin(contract, function) -> None:
+    assert chi_estimate_margin(contract, function) == CHI_ESTIMATE_MARGIN
+    assert chi_to_supply(255, contract, function) == 257
+
+
 def test_chi_to_supply_refuses_an_estimate_above_the_cap() -> None:
     with pytest.raises(TransactionError, match="200001 chi exceeds .* 200000 chi"):
         chi_to_supply(MAX_TX_CHI + 1)
 
 
-def _send(client: XianAsync, simulation: dict, **send_options) -> tuple:
+def _send(
+    client: XianAsync, simulation: dict, call=("currency", "transfer"), **send_options
+) -> tuple:
     async def run():
         try:
-            return await client.send_tx("currency", "transfer", {"amount": 1}, **send_options)
+            return await client.send_tx(*call, {"amount": 1}, **send_options)
         finally:
             await client.close()
 
@@ -60,6 +87,15 @@ def test_send_tx_supplies_the_estimate_plus_the_margin() -> None:
     assert create_tx.call_args.args[0]["chi_supplied"] == 257
     assert result.chi_estimated == 255
     assert result.chi_supplied == 257
+
+
+@pytest.mark.parametrize("call", WITHDRAWALS)
+def test_send_tx_supplies_the_larger_margin_for_a_withdrawal(call) -> None:
+    client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
+
+    result, *_ = _send(client, {"chi_used": 4968, "status": 0}, call=call)
+
+    assert result.chi_supplied == 5088
 
 
 def test_send_tx_keeps_an_explicit_chi_untouched() -> None:

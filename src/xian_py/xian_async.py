@@ -892,7 +892,7 @@ class XianAsync:
         (``chi_to_supply``), for a call whose simulation succeeds."""
         estimate = await self.estimate_chi(contract, function, kwargs, nonce=nonce)
         _require_executed(estimate["simulation"])
-        return estimate["estimated"], chi_to_supply(estimate["estimated"])
+        return estimate["estimated"], chi_to_supply(estimate["estimated"], contract, function)
 
     def _submission_settings(
         self,
