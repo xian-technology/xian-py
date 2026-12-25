@@ -22,14 +22,14 @@ jobs:
       notes: ${{ steps.notes.outputs.notes }}
     steps:
       - name: Check out release tag
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           ref: ${{ github.ref }}
 
-      - name: Read release notes
+      - name: Check the release
         id: notes
-        uses: xian-technology/xian-meta/.github/actions/release-notes@c9971a845320d885aacc4932731b96a7df353261 # main
+        uses: xian-technology/xian-meta/.github/actions/check-release@46aad7cfbdef45b0964f031282e79685f8733a74 # main
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -51,13 +51,13 @@ jobs:
       contents: read
     steps:
       - name: Check out immutable release source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: xian-py
           ref: ${{ needs.release-context.outputs.source_sha }}
 
       - name: Check out pinned xian-contracting source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ needs.release-context.outputs.xian_contracting_repository }}
           ref: ${{ needs.release-context.outputs.xian_contracting_ref }}
@@ -69,7 +69,7 @@ jobs:
           python-version: "3.14.6"
 
       - name: Install pinned uv
-        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: "0.11.25"
           enable-cache: true
@@ -115,7 +115,7 @@ jobs:
         run: uv run python ./scripts/release_context.py verify-artifacts
 
       - name: Upload validated release artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-dist
           path: xian-py/dist/*
@@ -134,13 +134,13 @@ jobs:
       url: https://pypi.org/p/xian-tech-py
     steps:
       - name: Download validated release artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-dist
           path: dist
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
 
   github-release:
     needs:
@@ -152,24 +152,14 @@ jobs:
       contents: write
     steps:
       - name: Download validated release artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-dist
           path: dist
 
       - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_NOTES: ${{ needs.release-context.outputs.notes }}
-          RELEASE_VERSION: ${{ needs.release-context.outputs.version }}
-        run: |
-          release_flags=()
-          if [[ "${GITHUB_REF_NAME}" == *"-"* ]]; then
-            release_flags+=(--prerelease)
-          fi
-          gh release create "${GITHUB_REF_NAME}" dist/* \
-            --repo "${GITHUB_REPOSITORY}" \
-            --verify-tag \
-            --title "xian-tech-py ${RELEASE_VERSION}" \
-            --notes "$RELEASE_NOTES" --generate-notes \
-            "${release_flags[@]}"
+        uses: xian-technology/xian-meta/.github/actions/github-release@46aad7cfbdef45b0964f031282e79685f8733a74 # main
+        with:
+          name: xian-tech-py
+          notes: ${{ needs.release-context.outputs.notes }}
+          files: dist/*
