@@ -6,6 +6,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ## Unreleased
 
+## 0.8.3 - 2026-12-25
+
 ### Fixed
 
 - `xian-tech-py[compile]` installs together with `xian-tech-contracting` 1.5.0.
