@@ -19,12 +19,17 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       xian_contracting_repository: ${{ steps.resolve.outputs.xian_contracting_repository }}
       xian_contracting_ref: ${{ steps.resolve.outputs.xian_contracting_ref }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - name: Check out release tag
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           fetch-depth: 0
           ref: ${{ github.ref }}
+
+      - name: Read release notes
+        id: notes
+        uses: xian-technology/xian-meta/.github/actions/release-notes@c9971a845320d885aacc4932731b96a7df353261 # main
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -155,6 +160,7 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ needs.release-context.outputs.notes }}
           RELEASE_VERSION: ${{ needs.release-context.outputs.version }}
         run: |
           release_flags=()
@@ -165,5 +171,5 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --verify-tag \
             --title "xian-tech-py ${RELEASE_VERSION}" \
-            --generate-notes \
+            --notes "$RELEASE_NOTES" --generate-notes \
             "${release_flags[@]}"

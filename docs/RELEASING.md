@@ -18,10 +18,12 @@ use `alpha.N`, `beta.N`, or `rc.N` suffixes.
 2. Refresh and commit `uv.lock`.
 3. Pin the coherent released `xian-contracting` source and all local-path
    package versions in `release-manifest.json`.
-4. Run `uv run python scripts/release_context.py validate-manifest`.
-5. Run the validation commands from `AGENTS.md` with `uv sync --frozen`.
-6. Commit the version, lockfile, and release manifest from a clean tree.
-7. Create and push the matching `vX.Y.Z` tag.
+4. Run `python3 ../xian-meta/scripts/changelog.py release X.Y.Z`. It dates the
+   entries in `CHANGELOG.md`, which become the release notes.
+5. Run `uv run python scripts/release_context.py validate-manifest`.
+6. Run the validation commands from `AGENTS.md` with `uv sync --frozen`.
+7. Commit the version, lockfile, and release manifest from a clean tree.
+8. Create and push the matching `vX.Y.Z` tag.
 
 ## Automated Gates
 
