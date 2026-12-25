@@ -100,7 +100,7 @@ uv run python examples/workflow_backend/projector_worker.py
 x402 Exact Payment examples:
 
 ```bash
-uv sync --group dev --extra app
+uv sync --group dev --extra app --extra hybrid
 uv run python -m examples.x402_exact.admin_job
 uv run --extra app uvicorn examples.x402_exact.paid_api_service:app --reload --app-dir .
 uv run python -m examples.x402_exact.buyer_client
