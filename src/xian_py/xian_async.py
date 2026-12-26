@@ -1000,7 +1000,8 @@ class XianAsync:
         timeout_seconds: float | None = None,
         poll_interval_seconds: float | None = None,
     ) -> TransactionSubmission:
-        """Send a token to a given address."""
+        """Send a token to an account address or a deployed contract."""
+        await self._require_recipient(to_address)
         return await self.send_tx(
             token,
             "transfer",
@@ -1010,6 +1011,19 @@ class XianAsync:
             wait_for_tx=wait_for_tx,
             timeout_seconds=timeout_seconds,
             poll_interval_seconds=poll_interval_seconds,
+        )
+
+    async def _require_recipient(self, recipient: str) -> None:
+        """A token contract accepts any text. What it sends elsewhere is lost."""
+        if re.fullmatch(r"[0-9a-f]{64}", recipient):
+            return
+        if re.fullmatch(r"[a-z][a-z0-9_]*", recipient) and await self.get_contract_source(
+            recipient
+        ):
+            return
+        raise ValueError(
+            f"invalid recipient {recipient!r}: expected 64 lowercase hex characters "
+            "or the name of a deployed contract"
         )
 
     async def simulate(self, contract: str, function: str, kwargs: dict) -> dict:

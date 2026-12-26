@@ -4201,6 +4201,28 @@ def test_filtered_event_page_preserves_the_scan_cursor_and_never_falls_back():
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("recipient", ["ab" * 31, "0x" + "ab" * 32, "AB" * 32, "", "con_missing"])
+def test_send_refuses_a_recipient_nobody_can_spend_from(recipient) -> None:
+    client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
+    client.send_tx = AsyncMock()
+    client.get_contract_source = AsyncMock(return_value=None)
+
+    with pytest.raises(ValueError, match="invalid recipient"):
+        asyncio.run(client.send(1, recipient))
+
+    client.send_tx.assert_not_awaited()
+
+
+def test_send_pays_a_deployed_contract() -> None:
+    client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
+    client.send_tx = AsyncMock()
+    client.get_contract_source = AsyncMock(return_value="x = Variable()")
+
+    asyncio.run(client.send(1, "con_vault"))
+
+    assert client.send_tx.await_args.args[2]["to"] == "con_vault"
+
+
 def test_get_balance_names_a_token_that_does_not_exist() -> None:
     client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
     client.simulate = AsyncMock(side_effect=RuntimeError("no contract"))
