@@ -21,7 +21,14 @@ from xian_py.config import (
     WatcherConfig,
     XianClientConfig,
 )
-from xian_py.exception import AbciError, RpcError, SimulationError, TransportError, TxTimeoutError
+from xian_py.exception import (
+    AbciError,
+    RpcError,
+    SimulationError,
+    TransportError,
+    TxTimeoutError,
+    XianException,
+)
 from xian_py.models import (
     BdsStatus,
     DeveloperRewardSummary,
@@ -4192,3 +4199,12 @@ def test_filtered_event_page_preserves_the_scan_cursor_and_never_falls_back():
             client._graphql_list_events.assert_not_awaited()
 
     asyncio.run(run())
+
+
+def test_get_balance_names_a_token_that_does_not_exist() -> None:
+    client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
+    client.simulate = AsyncMock(side_effect=RuntimeError("no contract"))
+    client.get_state = AsyncMock(return_value=None)
+
+    with pytest.raises(XianException, match="'con_nope' has no balance"):
+        asyncio.run(client.get_balance("alice", contract="con_nope"))

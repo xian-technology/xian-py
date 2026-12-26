@@ -6,6 +6,11 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ## Unreleased
 
+### Fixed
+
+- Reading the balance of a token that does not exist says so. It reported an
+  "Unsupported balance type" before.
+
 ## 0.8.3 - 2026-12-25
 
 ### Fixed

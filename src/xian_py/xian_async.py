@@ -615,9 +615,13 @@ class XianAsync:
         except Exception:
             try:
                 balance = await self.get_state(contract, "balances", address)
-                return _balance_value(balance)
+                if balance is not None:
+                    return _balance_value(balance)
             except Exception as exc:
                 raise XianException(exc) from exc
+            raise XianException(
+                f"{contract!r} has no balance for {address}. Is it the name of a token?"
+            ) from None
 
     def _normalize_tx_lookup(self, data: dict[str, Any]) -> TransactionReceipt:
         normalized = dict(data)
