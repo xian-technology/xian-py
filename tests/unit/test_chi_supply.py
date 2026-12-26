@@ -7,6 +7,7 @@ import xian_py.transaction as tr
 from xian_py import (
     CHI_ESTIMATE_MARGIN,
     CLAIM_UNBOND_CHI_MARGIN,
+    DAO_CHI_MARGIN,
     MAX_TX_CHI,
     WITHDRAWAL_CHI_MARGIN,
     TransactionError,
@@ -47,7 +48,23 @@ def test_a_validator_withdrawal_gets_its_own_margin(function, margin) -> None:
 
 @pytest.mark.parametrize(
     ("contract", "function"),
-    [("validators", "delegate"), ("con_other", "claim_unbond"), ("currency", "transfer")],
+    [("con_any_dao", "vote"), ("con_any_dao", "propose"), ("con_dao_power", "unlock")],
+)
+def test_a_dao_call_covers_a_vote_that_turns_the_result(contract, function) -> None:
+    assert DAO_CHI_MARGIN == 250
+    assert chi_to_supply(1556, contract, function) == 1806
+
+
+@pytest.mark.parametrize(
+    ("contract", "function"),
+    [
+        ("validators", "delegate"),
+        ("validators", "vote"),
+        ("con_other", "claim_unbond"),
+        ("con_other", "unlock"),
+        ("currency", "transfer"),
+        (None, None),
+    ],
 )
 def test_other_calls_keep_the_small_margin(contract, function) -> None:
     assert chi_estimate_margin(contract, function) == CHI_ESTIMATE_MARGIN
