@@ -28,7 +28,7 @@
   intentionally retired.
 
 ## Validation
-- Preferred setup: `uv sync --group dev --extra compile`
+- Preferred setup: `uv sync --group dev --extra hybrid --extra compile --extra hd --extra app`
 - Lint: `uv run ruff check .`
 - Format check: `uv run ruff format --check .`
 - Tests: `uv run pytest`

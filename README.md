@@ -191,7 +191,7 @@ Runnable programs live in [`examples/`](https://github.com/xian-technology/xian-
 ## Validation
 
 ```bash
-uv sync --group dev --extra compile
+uv sync --group dev --extra hybrid --extra compile --extra hd --extra app
 uv run ruff check .
 uv run ruff format --check .
 uv run pytest
