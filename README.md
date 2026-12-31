@@ -115,6 +115,9 @@ a filtered watch raises `RpcError` before yielding that transaction's events.
 To resume a transfer history pass the last integer event ID as `after_id`.
 The SDK checks the entire forward page for increasing IDs before handing
 any payments to a watcher or projector. Gaps between IDs are allowed.
+For a filtered `event_page`, use an integer limit from 1 through 1,000.
+Without a cursor the SDK preserves newest-first block order and checks
+for repeated event IDs.
 
 The transport read and total timeouts bound the wait for each subscription
 acknowledgment. If it never arrives, live watches and projectors reconnect.

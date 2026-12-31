@@ -155,6 +155,8 @@ def _event_page_items(rows: list, cursor: int | None, after_id: int | None) -> l
         items.append(IndexedEvent.from_dict(row))
         if after_id is not None:
             previous = event_id
+    if after_id is None and len({item.id for item in items}) != len(items):
+        raise RpcError("repeated event ID in the scanned range")
     return items
 
 
@@ -164,7 +166,8 @@ def _indexed_event_page(page: Any, after_id: int | None) -> IndexedEventPage:
     cursor = page.get("scanned_id")
     if type(cursor) is not int or type(page.get("full")) is not bool:
         raise RpcError("invalid event page cursor")
-    if after_id is not None and (cursor < after_id or (page["full"] and cursor == after_id)):
+    previous = after_id or 0
+    if cursor < previous or (page["full"] and cursor == previous):
         raise RpcError("event page cursor did not advance")
     return IndexedEventPage(
         _event_page_items(page["items"], cursor, after_id), cursor, page["full"]
@@ -1476,7 +1479,11 @@ class XianAsync:
     ) -> IndexedEventPage:
         """Scan one bounded BDS page. Without after_id, read the newest page."""
         _validate_event_cursor(after_id)
-        if not 1 <= limit <= 1000 or (after_id is not None and after_id < 0):
+        if (
+            type(limit) is not int
+            or not 1 <= limit <= 1000
+            or (after_id is not None and after_id < 0)
+        ):
             raise ValueError("invalid event page limit or cursor")
         fields = event_fields(contract, event, filters)
         selector = json.dumps(

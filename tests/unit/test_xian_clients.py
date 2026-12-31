@@ -4471,6 +4471,30 @@ def test_filtered_event_page_rejects_repeated_or_out_of_range_events(items):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("limit", [True, 1.5, 0, 1001])
+def test_filtered_event_page_refuses_an_unintended_scan_limit(limit):
+    client = XianAsync("http://node")
+    client._abci_query_value = AsyncMock(return_value={"items": [], "scanned_id": 0, "full": False})
+    with pytest.raises(ValueError, match="limit"):
+        asyncio.run(client.event_page("currency", "Transfer", limit=limit))
+    client._abci_query_value.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        {"items": [{"id": 8}, {"id": 1}, {"id": 8}], "scanned_id": 8, "full": False},
+        {"items": [], "scanned_id": -1, "full": False},
+        {"items": [], "scanned_id": 0, "full": True},
+    ],
+)
+def test_filtered_event_page_checks_newest_first_scan_before_returning_payments(page):
+    client = XianAsync("http://node")
+    client._abci_query_value = AsyncMock(return_value=page)
+    with pytest.raises(RpcError):
+        asyncio.run(client.event_page("currency", "Transfer"))
+
+
 def test_filtered_event_page_preserves_newest_block_order_without_a_forward_cursor():
     async def run():
         async with XianAsync("http://node") as client:

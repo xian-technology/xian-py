@@ -8,6 +8,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ### Fixed
 
+- Filtered event pages reject non-integer limits before the node can
+  substitute a default page size. Newest-first scans also reject repeated
+  event IDs and impossible cursors.
 - A filtered live watch rejects repeated or out-of-order match indexes
   before delivering any events from that transaction.
 - Watches and projectors validate polling intervals and batch limits before
