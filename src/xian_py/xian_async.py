@@ -33,6 +33,7 @@ from xian_py.chi import chi_to_supply
 from xian_py.config import (
     RetryEvent,
     XianClientConfig,
+    validate_wait_timing,
 )
 from xian_py.event_filters import EventFilters, build_event_query, event_fields
 from xian_py.exception import (
@@ -965,6 +966,7 @@ class XianAsync:
             wait_options["timeout_seconds"] = timeout_seconds
         if poll_interval_seconds is not None:
             wait_options["poll_interval_seconds"] = poll_interval_seconds
+        validate_wait_timing(wait_options["timeout_seconds"], wait_options["poll_interval_seconds"])
         if wait_for_tx is None:
             wait_for_tx = submission.wait_for_tx
         return mode, wait_for_tx, wait_options

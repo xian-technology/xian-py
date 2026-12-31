@@ -1,14 +1,64 @@
 import asyncio
 import base64
 import json
+from sys import float_info
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from xian_py import NonceReservationError, XianAsync
 from xian_py import transaction as tr
-from xian_py.config import RetryPolicy, XianClientConfig
+from xian_py.config import RetryPolicy, SubmissionConfig, XianClientConfig
 from xian_py.exception import RpcError, TransportError, TxTimeoutError
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"timeout_seconds": 0},
+        {"timeout_seconds": True},
+        {"poll_interval_seconds": False},
+        {"timeout_seconds": -1},
+        {"timeout_seconds": float("nan")},
+        {"timeout_seconds": float("inf")},
+        {"poll_interval_seconds": float("inf")},
+        {"poll_interval_seconds": float("nan")},
+        {"poll_interval_seconds": -0.5},
+    ],
+)
+def test_bad_wait_timing_cannot_reserve_a_nonce_or_broadcast(options):
+    async def scenario():
+        async with XianAsync("http://unused", chain_id="local") as client:
+            with (
+                patch.object(client, "get_tx", AsyncMock(side_effect=RpcError("no receipt"))),
+                patch.object(tr, "get_nonce_async", AsyncMock(return_value=7)) as nonce,
+                patch.object(
+                    tr, "broadcast_tx_wait_async", AsyncMock(return_value={"result": {"code": 1}})
+                ) as send,
+            ):
+                with pytest.raises(ValueError, match="seconds"):
+                    await client.send_tx(
+                        "currency", "transfer", {}, chi=100, wait_for_tx=True, **options
+                    )
+                nonce.assert_not_awaited()
+                send.assert_not_awaited()
+        with patch.object(tr, "get_tx_async", AsyncMock(return_value={})) as lookup:
+            with pytest.raises(ValueError, match="seconds"):
+                await tr.wait_for_tx_async("http://unused", "DEAD", **options)
+            lookup.assert_not_awaited()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("timeout,poll", [(0.01, 0), (float_info.max, float_info.max)])
+def test_finite_wait_timing_with_zero_or_long_poll_is_supported(timeout, poll):
+    config = SubmissionConfig(timeout_seconds=timeout, poll_interval_seconds=poll)
+    assert (config.timeout_seconds, config.poll_interval_seconds) == (timeout, poll)
+
+
+def test_bad_wait_timing_in_default_config_is_rejected():
+    with pytest.raises(ValueError, match="poll_interval_seconds"):
+        SubmissionConfig(poll_interval_seconds=float("nan"))
 
 
 def test_prebroadcast_failure_releases_nonce():

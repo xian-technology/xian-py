@@ -19,6 +19,7 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from xian_py.config import validate_wait_timing
 from xian_py.exception import XianException
 from xian_py.transaction import (
     broadcast_tx_wait_async,
@@ -262,9 +263,10 @@ async def _wait(client, address: str, draft, tx_hash: str, timeout: float, poll:
         receipt = await _receipt(client, tx_hash)
         if receipt is not None and not receipt.success:
             raise UpgradeError("failed", f"The upgrade failed: {receipt.message}. Run it again.")
-        if asyncio.get_running_loop().time() >= end:
+        remaining = end - asyncio.get_running_loop().time()
+        if remaining <= 0:
             return False
-        await asyncio.sleep(poll)
+        await asyncio.sleep(min(poll, remaining))
 
 
 async def _broadcast(client, transaction) -> str | None:
@@ -387,6 +389,10 @@ async def upgrade_account(
     ``confirm`` returned False, or ``pending`` if no result came in time. In both of the
     last cases run it again with the same folder.
     """
+    try:
+        validate_wait_timing(timeout_seconds, poll_seconds, poll_name="poll_seconds")
+    except ValueError as exc:
+        raise UpgradeError("invalid_timing", str(exc)) from exc
     folder = Path(folder)
     if len(password) < 12:
         raise UpgradeError("weak_password", "Use a password of at least 12 characters.")

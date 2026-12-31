@@ -34,7 +34,7 @@ from xian_accounts.hybrid import (
 from xian_runtime_types.encoding import decode, encode_wire, loads_wire_json
 from xian_runtime_types.numeric_wire import SAFE_INTEGER
 
-from xian_py.config import DEFAULT_VM_PROFILE, MAX_RESPONSE_BYTES
+from xian_py.config import DEFAULT_VM_PROFILE, MAX_RESPONSE_BYTES, validate_wait_timing
 from xian_py.exception import (
     AbciError,
     ResponseTooLargeError,
@@ -884,6 +884,7 @@ async def wait_for_tx_async(
     """
     Poll the node until a transaction becomes available or timeout expires.
     """
+    validate_wait_timing(timeout_seconds, poll_interval_seconds)
     last_error: str | None = None
     scanner = _ReceiptScan(node_url, tx_hash.upper(), vm_profile, session, max_response_bytes)
 

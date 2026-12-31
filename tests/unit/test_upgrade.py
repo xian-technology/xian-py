@@ -191,6 +191,24 @@ def assert_upgraded(node, folder, result):
     assert node.balances[OLD.public_key] == 10 - 4096 / 500
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"timeout_seconds": 0},
+        {"timeout_seconds": float("nan")},
+        {"poll_seconds": float("inf")},
+        {"poll_seconds": -1},
+    ],
+)
+def test_upgrade_bad_wait_timing_leaves_the_wallet_untouched(node, tmp_path, options):
+    chain = node()
+    folder = tmp_path / "keys"
+    with pytest.raises(upgrade.UpgradeError, match="seconds"):
+        run(chain, folder, **options)
+    assert not folder.exists()
+    assert not chain.records
+
+
 def test_an_old_address_gets_new_keys_and_a_backup_before_anything_is_sent(node, tmp_path):
     chain, seen = node(), []
 
@@ -262,6 +280,20 @@ def test_a_declined_confirmation_sends_nothing_and_can_continue(node, tmp_path):
     before = (tmp_path / "keys" / "master.json").read_text()
     assert_upgraded(chain, tmp_path / "keys", run(chain, tmp_path / "keys"))
     assert (tmp_path / "keys" / "master.json").read_text() == before
+
+
+def test_upgrade_poll_waits_at_most_the_remaining_timeout(node, tmp_path, monkeypatch):
+    chain = node()
+    chain.producing = False
+    sleep = asyncio.sleep
+
+    async def bounded_sleep(delay):
+        assert 0 <= delay <= 0.05
+        await sleep(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", bounded_sleep)
+    result = run(chain, tmp_path / "keys", timeout_seconds=0.05, poll_seconds=600)
+    assert result["status"] == "pending"
 
 
 def test_without_a_block_the_result_is_pending_and_the_same_transaction_is_kept(node, tmp_path):

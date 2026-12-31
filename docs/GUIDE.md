@@ -485,6 +485,11 @@ with Xian("http://127.0.0.1:26657", config=config) as client:
     print(client.get_chain_id())
 ```
 
+Set a finite, positive `timeout_seconds` and a finite, non-negative
+`poll_interval_seconds` when waiting for a receipt. A zero interval polls
+again immediately. Account upgrades use the same rules for `timeout_seconds`
+and `poll_seconds`. Invalid settings are rejected before signing or sending.
+
 The client refuses an RPC, BDS or GraphQL response body larger than
 `TransportConfig.max_response_bytes` (default `MAX_RESPONSE_BYTES`, 32 MiB)
 with `ResponseTooLargeError`, a `TransportError`. It stops reading at the

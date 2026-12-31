@@ -2317,7 +2317,7 @@ def test_transaction_event_fallback_reads_beyond_the_index_page_limit():
     }
 
 
-@pytest.mark.parametrize("event_id", [1, 2, 2.5, True, False, None, "3.5", " "])
+@pytest.mark.parametrize("event_id", [0, 1, 2, 2.5, True, False, None, "3.5", " "])
 def test_transaction_event_fallback_rejects_invalid_or_repeated_rows(event_id):
     client = XianAsync("http://127.0.0.1:26657")
     client._abci_query_value = AsyncMock(return_value=None)
@@ -2339,7 +2339,9 @@ def test_event_fallback_refuses_to_skip_a_missing_payment(edge):
         asyncio.run(client.list_events("currency", "Transfer", after_id=4))
 
 
-@pytest.mark.parametrize("ids, after_id", [([3, 5], 3), ([4, 4], 3), ([5, 4], 3), ([5, 6], None)])
+@pytest.mark.parametrize(
+    "ids, after_id", [([3, 5], 3), ([4, 4], 3), ([5, 4], 3), ([5, 6], None), ([5, 5], None)]
+)
 def test_event_fallback_rejects_an_inconsistent_page_order(ids, after_id):
     client = XianAsync("http://127.0.0.1:26657")
     client._abci_query_value = AsyncMock(return_value=None)

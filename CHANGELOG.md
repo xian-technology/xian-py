@@ -8,6 +8,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ### Fixed
 
+- The SDK rejects invalid receipt wait times before sending transactions
+  or creating account upgrade files. An upgrade also limits its polling
+  sleep to the time remaining before the deadline.
 - GraphQL event reads reject missing and repeated rows, invalid event IDs
   and inconsistent page order. Previously a malformed page could silently
   drop a payment or count it twice.

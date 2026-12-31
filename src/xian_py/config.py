@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from sys import float_info
 from typing import Awaitable, Callable, Literal
 
 DEFAULT_VM_PROFILE: Literal["xian_vm_v2"] = "xian_vm_v2"
@@ -45,12 +46,25 @@ class RetryPolicy:
     on_retry: RetryCallback | None = None
 
 
+def validate_wait_timing(
+    timeout_seconds: float, poll: float, *, poll_name="poll_interval_seconds"
+) -> None:
+    """Reject invalid waits before an irreversible broadcast. Zero poll yields immediately."""
+    if type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= float_info.max:
+        raise ValueError("timeout_seconds must be finite and positive")
+    if type(poll) not in (int, float) or not 0 <= poll <= float_info.max:
+        raise ValueError(f"{poll_name} must be finite and non-negative")
+
+
 @dataclass(frozen=True)
 class SubmissionConfig:
     mode: Literal["async", "checktx", "commit"] = "checktx"
     wait_for_tx: bool = False
     timeout_seconds: float = 30.0
     poll_interval_seconds: float = 0.25
+
+    def __post_init__(self):
+        validate_wait_timing(self.timeout_seconds, self.poll_interval_seconds)
 
 
 @dataclass(frozen=True)
