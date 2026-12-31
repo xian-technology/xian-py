@@ -5,6 +5,7 @@ import json
 import re
 from base64 import b64decode
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -35,6 +36,8 @@ from xian_py.config import (
     RetryEvent,
     XianClientConfig,
     validate_wait_timing,
+    watch_batch_limit,
+    watch_interval,
 )
 from xian_py.event_filters import EventFilters, build_event_query, event_fields
 from xian_py.exception import (
@@ -1762,11 +1765,12 @@ class XianAsync:
         contract: str,
         event: str,
         *,
-        after_id: int,
+        after_id: int | None,
         limit: int,
         wait: Callable[[], Awaitable[None]] | None,
     ) -> AsyncIterator[IndexedEvent]:
-        cursor = after_id
+        # A watch always reads forward, even before its first saved event.
+        cursor = after_id or 0
         while True:
             events = await self.list_events(
                 contract,
@@ -1794,10 +1798,7 @@ class XianAsync:
         start_height: int | None = None,
         poll_interval_seconds: float | None = None,
     ):
-        if poll_interval_seconds is None:
-            poll_interval_seconds = self.config.watcher.poll_interval_seconds
-        if poll_interval_seconds <= 0:
-            raise ValueError("poll_interval_seconds must be > 0")
+        delay = watch_interval(poll_interval_seconds, self.config.watcher.poll_interval_seconds)
 
         next_height = start_height
         while True:
@@ -1823,7 +1824,24 @@ class XianAsync:
                 next_height += 1
 
             if not emitted:
-                await asyncio.sleep(poll_interval_seconds)
+                await asyncio.sleep(delay)
+
+    @asynccontextmanager
+    async def _indexed_wakeup(
+        self, ws_url: str, query: str, delay: float
+    ) -> AsyncIterator[Callable[[], Awaitable[None]]]:
+        async with self._event_socket(ws_url) as ws:
+            buffered = await self._subscribe_txs(ws, query=query)
+
+            async def wait() -> None:
+                if buffered:
+                    buffered.clear()
+                    return
+                with suppress(TimeoutError):
+                    async with asyncio.timeout(delay):
+                        await receive_ws_json(ws)
+
+            yield wait
 
     async def watch_events(
         self,
@@ -1835,81 +1853,41 @@ class XianAsync:
         poll_interval_seconds: float | None = None,
     ) -> AsyncIterator[IndexedEvent]:
         watcher = self.config.watcher
-        if limit is None:
-            limit = watcher.batch_limit
-        if poll_interval_seconds is None:
-            poll_interval_seconds = watcher.poll_interval_seconds
-        if limit <= 0:
-            raise ValueError("limit must be > 0")
-        if poll_interval_seconds <= 0:
-            raise ValueError("poll_interval_seconds must be > 0")
-
-        async def wait_for_poll() -> None:
-            await asyncio.sleep(poll_interval_seconds)
-
+        limit = watch_batch_limit(limit, watcher.batch_limit)
+        delay = watch_interval(poll_interval_seconds, watcher.poll_interval_seconds)
         _validate_event_cursor(after_id)
-        cursor = after_id if after_id is not None else 0
-        mode = watcher.mode
-        if mode == "poll":
-            async for item in self._watch_indexed_events(
-                contract,
-                event,
-                after_id=cursor,
-                limit=limit,
-                wait=wait_for_poll,
-            ):
-                yield item
-            return
-
-        ws_url = self._resolve_ws_url()
-        query = build_event_query(contract, event)
-        websocket_started = False
-
-        while True:
-            try:
-                async with self._event_socket(ws_url) as ws:
-                    buffered = await self._subscribe_txs(ws, query=query)
-                    websocket_started = True
-
-                    async def wait_for_socket() -> None:
-                        if buffered:
-                            buffered.clear()
-                            return
-                        try:
-                            async with asyncio.timeout(poll_interval_seconds):
-                                await receive_ws_json(ws)
-                        except TimeoutError:
-                            pass
-
-                    # Socket messages wake the same ordered index read used by polling.
-                    # A reconnect can happen before the index has replayed a missed block.
-                    async for item in self._watch_indexed_events(
-                        contract, event, after_id=cursor, limit=limit, wait=wait_for_socket
-                    ):
-                        cursor = item.id
-                        yield item
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                if mode == "auto":
-                    # Preserve the startup polling fallback. After a disconnect,
-                    # drain the index before trying the socket again.
-                    try:
+        cursor = after_id
+        if watcher.mode != "poll":
+            ws_url = self._resolve_ws_url()
+            query = build_event_query(contract, event)
+            websocket_started = False
+            while True:
+                try:
+                    async with self._indexed_wakeup(ws_url, query, delay) as wait:
+                        websocket_started = True
                         async for item in self._watch_indexed_events(
-                            contract,
-                            event,
-                            after_id=cursor,
-                            limit=limit,
-                            wait=None if websocket_started else wait_for_poll,
+                            contract, event, after_id=cursor, limit=limit, wait=wait
                         ):
                             cursor = item.id
                             yield item
-                    except (AbciError, RpcError, TransportError):
+                except Exception:
+                    if watcher.mode == "auto":
+                        # Poll on startup failure. After a disconnect, drain the
+                        # index from the last delivered ID before reconnecting.
                         if not websocket_started:
-                            raise
-                    if not websocket_started:
-                        return
-                await asyncio.sleep(poll_interval_seconds)
+                            break
+                        with suppress(AbciError, RpcError, TransportError):
+                            async for item in self._watch_indexed_events(
+                                contract, event, after_id=cursor, limit=limit, wait=None
+                            ):
+                                cursor = item.id
+                                yield item
+                    await asyncio.sleep(delay)
+
+        async for item in self._watch_indexed_events(
+            contract, event, after_id=cursor, limit=limit, wait=lambda: asyncio.sleep(delay)
+        ):
+            yield item
 
     async def watch_live_events(
         self,
@@ -1922,11 +1900,7 @@ class XianAsync:
         """Yield matching LogEvents from the native WebSocket without replay."""
         query = build_event_query(contract, event, filters)
         filtered = bool(filters)
-        watcher = self.config.watcher
-        if poll_interval_seconds is None:
-            poll_interval_seconds = watcher.poll_interval_seconds
-        if poll_interval_seconds <= 0:
-            raise ValueError("poll_interval_seconds must be > 0")
+        delay = watch_interval(poll_interval_seconds, self.config.watcher.poll_interval_seconds)
 
         ws_url = self._resolve_ws_url()
 
@@ -1949,7 +1923,7 @@ class XianAsync:
             except (asyncio.CancelledError, RpcError):
                 raise
             except Exception:
-                await asyncio.sleep(poll_interval_seconds)
+                await asyncio.sleep(delay)
 
     @staticmethod
     def _timestamp_path_param(value: datetime | int | float | str | None) -> str | None:

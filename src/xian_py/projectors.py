@@ -9,6 +9,7 @@ from typing import Any, Awaitable, Callable, Generic, Sequence, TypeVar
 import aiohttp
 
 from xian_py._async_helpers import receive_ws_json, subscribe_ws
+from xian_py.config import watch_batch_limit, watch_interval
 from xian_py.event_filters import build_event_query
 from xian_py.exception import XianException
 from xian_py.models import IndexedEvent
@@ -168,28 +169,18 @@ class EventProjector(Generic[HydrationT]):
         poll_interval_seconds: float | None = None,
     ) -> None:
         watcher_config = getattr(client.config, "watcher", None)
-        resolved_batch_limit = (
-            batch_limit if batch_limit is not None else getattr(watcher_config, "batch_limit", None)
-        )
-        resolved_poll_interval = (
-            poll_interval_seconds
-            if poll_interval_seconds is not None
-            else getattr(watcher_config, "poll_interval_seconds", None)
-        )
-
-        if resolved_batch_limit is None or resolved_batch_limit <= 0:
-            raise ValueError("batch_limit must be > 0")
-        if resolved_poll_interval is None or resolved_poll_interval <= 0:
-            raise ValueError("poll_interval_seconds must be > 0")
-
         self.client = client
         self.event_sources = list(event_sources)
         self.get_cursor = get_cursor
         self.apply_event = apply_event
         self.hydrate_event = hydrate_event
         # BDS clamps larger requests. A full page must never look exhausted.
-        self.batch_limit = min(resolved_batch_limit, 1000)
-        self.poll_interval_seconds = resolved_poll_interval
+        self.batch_limit = min(
+            watch_batch_limit(batch_limit, getattr(watcher_config, "batch_limit", None)), 1000
+        )
+        self.poll_interval_seconds = watch_interval(
+            poll_interval_seconds, getattr(watcher_config, "poll_interval_seconds", None)
+        )
 
     def _watcher_mode(self) -> str:
         watcher_config = getattr(self.client.config, "watcher", None)

@@ -4,6 +4,7 @@ import hashlib
 import inspect
 import json
 from datetime import datetime, timezone
+from sys import float_info
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
@@ -2893,6 +2894,63 @@ def test_indexed_block_hash_lookup_uses_the_node_hash_format() -> None:
         )
 
     query.assert_awaited_once_with(f"/block_by_hash/{expected_hash}")
+
+
+@pytest.mark.parametrize("delay", [float("nan"), float("inf"), True, -1, 0])
+def test_invalid_watch_interval_fails_before_network_io(delay):
+    session = _FakeWebSocketSession(connect_error=RpcError("unexpected connection"))
+    client = XianAsync(
+        "http://node",
+        session=session,
+        config=XianClientConfig(watcher=WatcherConfig(mode="poll", poll_interval_seconds=delay)),
+    )
+    client.list_events = AsyncMock(side_effect=AssertionError("unexpected index read"))
+    client.get_node_status = AsyncMock(side_effect=AssertionError("unexpected status read"))
+    for stream in (
+        client.watch_events("currency", "Transfer"),
+        client.watch_blocks(poll_interval_seconds=delay),
+        client.watch_live_events("currency", "Transfer", poll_interval_seconds=delay),
+    ):
+        with pytest.raises(ValueError, match="poll_interval_seconds"):
+            asyncio.run(anext(stream))
+    with pytest.raises(ValueError, match="poll_interval_seconds"):
+        EventProjector(
+            client=client,
+            event_sources=[EventSource("currency", "Transfer")],
+            get_cursor=lambda _: 0,
+            apply_event=lambda *_: True,
+        )
+    assert not session.ws_connect_calls
+
+
+@pytest.mark.parametrize("limit", [True, float("inf"), 1.5, 0])
+def test_invalid_watch_batch_fails_before_reading_an_unintended_page(limit):
+    client = XianAsync("http://node", config=XianClientConfig(watcher=WatcherConfig(mode="poll")))
+    client.list_events = AsyncMock(side_effect=AssertionError("unexpected index read"))
+    with pytest.raises(ValueError, match="limit"):
+        asyncio.run(anext(client.watch_events("currency", "Transfer", limit=limit)))
+    with pytest.raises(ValueError, match="limit"):
+        EventProjector(
+            client=client,
+            event_sources=[EventSource("currency", "Transfer")],
+            get_cursor=lambda _: 0,
+            apply_event=lambda *_: True,
+            batch_limit=limit,
+        )
+
+
+@pytest.mark.parametrize("delay", [0.01, float_info.max])
+def test_projector_uses_valid_explicit_settings_over_watcher_defaults(delay):
+    client = XianAsync("http://node")
+    projector = EventProjector(
+        client=client,
+        event_sources=[EventSource("currency", "Transfer")],
+        get_cursor=lambda _: 0,
+        apply_event=lambda *_: True,
+        batch_limit=1,
+        poll_interval_seconds=delay,
+    )
+    assert (projector.batch_limit, projector.poll_interval_seconds) == (1, delay)
 
 
 def test_xian_async_watch_events_uses_after_id_cursor() -> None:

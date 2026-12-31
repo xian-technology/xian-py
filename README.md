@@ -117,7 +117,8 @@ any payments to a watcher or projector. Gaps between IDs are allowed.
 The transport read and total timeouts bound the wait for each subscription
 acknowledgment. If it never arrives, live watches and projectors reconnect.
 An indexed watch in auto mode can continue by polling. Once subscribed,
-a quiet connection stays open.
+a quiet connection stays open. Use a finite, positive polling interval
+and a positive integer batch limit for watches and projectors.
 
 ### Deploy and call a contract
 

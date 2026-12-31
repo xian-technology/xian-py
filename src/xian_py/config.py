@@ -76,6 +76,20 @@ class WatcherConfig:
     websocket_heartbeat_seconds: float = 25.0
 
 
+def watch_interval(value: float | None, default: float | None) -> float:
+    delay = default if value is None else value
+    if type(delay) not in (int, float) or not 0 < delay <= float_info.max:
+        raise ValueError("poll_interval_seconds must be finite and positive")
+    return delay
+
+
+def watch_batch_limit(value: int | None, default: int | None) -> int:
+    limit = default if value is None else value
+    if type(limit) is not int or limit <= 0:
+        raise ValueError("batch limit must be a positive integer")
+    return limit
+
+
 @dataclass(frozen=True)
 class XianClientConfig:
     transport: TransportConfig = field(default_factory=TransportConfig)
