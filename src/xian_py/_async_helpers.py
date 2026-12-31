@@ -132,12 +132,13 @@ def _ws_tx_metadata(
 def _matching_indexes(payload: dict[str, Any], count: int) -> set[int]:
     tx = payload["result"]["data"]["value"]["TxResult"]
     indexes = tx.get("matchedEventIndexes")
-    if (
-        not isinstance(indexes, list)
-        or not indexes
-        or any(type(i) is not int or not 0 <= i < count for i in indexes)
-    ):
+    if not isinstance(indexes, list) or not indexes:
         raise RpcError("node omitted or returned invalid matching event indexes")
+    previous = -1
+    for index in indexes:
+        if type(index) is not int or not previous < index < count:
+            raise RpcError("invalid matching event indexes in receipt order")
+        previous = index
     return set(indexes)
 
 

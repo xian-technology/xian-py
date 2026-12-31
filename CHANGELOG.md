@@ -8,6 +8,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ### Fixed
 
+- A filtered live watch rejects repeated or out-of-order match indexes
+  before delivering any events from that transaction.
 - Watches and projectors validate polling intervals and batch limits before
   reading. An infinite wait could stall a quiet feed indefinitely.
 - Resumed event reads reject non-integer cursors and stale or out-of-order

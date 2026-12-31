@@ -109,6 +109,8 @@ asyncio.run(main())
 
 Use `watch_live()` for events straight from the node, without an index and without
 replay after a disconnect.
+If the node repeats a matching event index or lists matches out of order,
+a filtered watch raises `RpcError` before yielding that transaction's events.
 
 To resume a transfer history pass the last integer event ID as `after_id`.
 The SDK checks the entire forward page for increasing IDs before handing

@@ -4345,32 +4345,59 @@ def test_registry_queries_distinguish_absence_from_malformed_responses():
             asyncio.run(query(response))
 
 
-def test_filtered_live_watcher_selects_one_emission_in_a_transaction():
+@pytest.mark.parametrize("recipient,index", [("alice", 0), ("bob", 1)])
+def test_filtered_live_watcher_selects_one_emission_in_a_transaction(recipient, index):
     payload = _ws_tx_payload(
         {
             "events": [
-                {"contract": "currency", "event": "Transfer", "data_indexed": {"to": recipient}}
-                for recipient in ("alice", "bob")
+                {"contract": "currency", "event": "Transfer", "data_indexed": {"to": address}}
+                for address in ("alice", "bob")
             ]
         }
     )
-    payload["result"]["data"]["value"]["TxResult"]["matchedEventIndexes"] = [1]
+    payload["result"]["data"]["value"]["TxResult"]["matchedEventIndexes"] = [index]
     socket = _FakeWebSocket([{"id": "xian-py-watch-events", "result": {}}, payload])
     client = XianAsync("http://node", session=_FakeWebSocketSession(websocket=socket))
 
     async def read():
         async with client:
             return await asyncio.wait_for(
-                anext(client.token().transfers().watch_live(filters={"to": "bob"})), 1
+                anext(client.token().transfers().watch_live(filters={"to": recipient})), 1
             )
 
     item = asyncio.run(read())
-    assert item.event_index == 1
-    assert item.data_indexed == {"to": "bob"}
+    assert item.event_index == index
+    assert item.data_indexed == {"to": recipient}
     assert (
         socket.sent[0]["params"]["query"]
-        == "xian.event='Tx' AND Transfer.contract='currency' AND Transfer.to='bob'"
+        == f"xian.event='Tx' AND Transfer.contract='currency' AND Transfer.to='{recipient}'"
     )
+
+
+@pytest.mark.parametrize("indexes", [[0, 0], [1, 0], [0, False], [0, 2], [0, -1]])
+def test_filtered_live_watcher_checks_all_indexes_before_the_first_delivery(indexes):
+    payload = _ws_tx_payload(
+        {
+            "events": [
+                {"contract": "currency", "event": "Transfer", "data_indexed": {"to": "bob"}}
+                for _ in range(2)
+            ]
+        }
+    )
+    payload["result"]["data"]["value"]["TxResult"]["matchedEventIndexes"] = indexes
+    socket = _FakeWebSocket([{"id": "xian-py-watch-events", "result": {}}, payload])
+
+    async def read():
+        async with XianAsync(
+            "http://node", session=_FakeWebSocketSession(websocket=socket)
+        ) as client:
+            await asyncio.wait_for(
+                anext(client.token().transfers().watch_live(filters={"to": "bob"})), 1
+            )
+
+    with pytest.raises(RpcError):
+        asyncio.run(read())
+    assert len(socket.sent) == 1
 
 
 def test_filtered_live_rejection_does_not_retry_or_deliver_unfiltered_events():
