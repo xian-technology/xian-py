@@ -9,7 +9,9 @@ on the public async client surface. These helpers are private to the
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -245,3 +247,35 @@ async def receive_ws_json(ws: aiohttp.ClientWebSocketResponse) -> dict[str, Any]
             aiohttp.WSMsgType.CLOSED,
         ):
             raise TransportError("Node WebSocket closed")
+
+
+async def subscribe_ws(
+    ws: aiohttp.ClientWebSocketResponse,
+    *,
+    subscription_id: str,
+    query: str,
+    timeout: aiohttp.ClientTimeout | None,
+    on_early_message: Callable[[dict[str, Any]], None],
+) -> None:
+    """Bound the subscribe exchange, not the subsequent idle event stream."""
+    limits = (timeout.sock_read, timeout.total) if timeout is not None else ()
+    deadline = min((value for value in limits if value is not None and value > 0), default=None)
+    async with asyncio.timeout(deadline):
+        await ws.send_json(
+            {
+                "jsonrpc": "2.0",
+                "method": "subscribe",
+                "id": subscription_id,
+                "params": {"query": query},
+            }
+        )
+        while True:
+            payload = await receive_ws_json(ws)
+            if "error" in payload:
+                raise RpcError(
+                    payload.get("error", {}).get("message") or "Node subscription failed",
+                    details=payload,
+                )
+            if payload.get("id") == subscription_id:
+                return
+            on_early_message(payload)

@@ -22,6 +22,7 @@ from xian_py._async_helpers import (
     _rpc_ws_url,
     _validate_xian_wallet,
     receive_ws_json,
+    subscribe_ws,
 )
 from xian_py.application_clients import (
     AsyncContractClient,
@@ -1733,27 +1734,15 @@ class XianAsync:
         *,
         query: str,
     ) -> list[dict[str, Any]]:
-        subscription_id = "xian-py-watch-events"
         buffered: list[dict[str, Any]] = []
-        await ws.send_json(
-            {
-                "jsonrpc": "2.0",
-                "method": "subscribe",
-                "id": subscription_id,
-                "params": {"query": query},
-            }
+        await subscribe_ws(
+            ws,
+            subscription_id="xian-py-watch-events",
+            query=query,
+            timeout=self._timeout,
+            on_early_message=buffered.append,
         )
-
-        while True:
-            payload = await receive_ws_json(ws)
-            if "error" in payload:
-                raise RpcError(
-                    payload.get("error", {}).get("message") or "Node subscription failed",
-                    details=payload,
-                )
-            if payload.get("id") == subscription_id:
-                return buffered
-            buffered.append(payload)
+        return buffered
 
     async def _watch_indexed_events(
         self,

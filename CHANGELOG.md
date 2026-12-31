@@ -8,6 +8,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ### Fixed
 
+- Event watchers and projectors recover when a node opens a WebSocket
+  but never acknowledges the subscription. Previously this could stop
+  all delivery on a watch or disable live wakeups on a projector.
 - Token balance queries keep slashes and segments like `/include_zero=true`
   in an account name separate from the query options.
 - The SDK rejects invalid receipt wait times before sending transactions

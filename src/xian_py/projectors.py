@@ -8,7 +8,7 @@ from typing import Any, Awaitable, Callable, Generic, Sequence, TypeVar
 
 import aiohttp
 
-from xian_py._async_helpers import receive_ws_json
+from xian_py._async_helpers import receive_ws_json, subscribe_ws
 from xian_py.event_filters import build_event_query
 from xian_py.exception import XianException
 from xian_py.models import IndexedEvent
@@ -225,26 +225,13 @@ class EventProjector(Generic[HydrationT]):
         queue: asyncio.Queue[None],
     ) -> None:
         for index, (contract, event) in enumerate(self._live_wakeup_specs()):
-            subscription_id = f"xian-py-projector-{index}"
-            await ws.send_json(
-                {
-                    "jsonrpc": "2.0",
-                    "method": "subscribe",
-                    "id": subscription_id,
-                    "params": {"query": build_event_query(contract, event)},
-                }
+            await subscribe_ws(
+                ws,
+                subscription_id=f"xian-py-projector-{index}",
+                query=build_event_query(contract, event),
+                timeout=getattr(self.client, "_timeout", None),
+                on_early_message=lambda _: self._signal_live_wakeup(queue),
             )
-
-            while True:
-                payload = await receive_ws_json(ws)
-                if "error" in payload:
-                    raise XianException(
-                        payload.get("error", {}).get("message") or "Node subscription failed",
-                        details=payload,
-                    )
-                if payload.get("id") == subscription_id:
-                    break
-                self._signal_live_wakeup(queue)
 
     async def _run_live_wakeup_worker(
         self,

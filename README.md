@@ -110,6 +110,11 @@ asyncio.run(main())
 Use `watch_live()` for events straight from the node, without an index and without
 replay after a disconnect.
 
+The transport read and total timeouts bound the wait for each subscription
+acknowledgment. If it never arrives, live watches and projectors reconnect.
+An indexed watch in auto mode can continue by polling. Once subscribed,
+a quiet connection stays open.
+
 ### Deploy and call a contract
 
 ```python
