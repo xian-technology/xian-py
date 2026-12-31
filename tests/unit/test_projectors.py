@@ -2,6 +2,7 @@ import asyncio
 import json
 import sqlite3
 import unittest
+from contextlib import closing
 from types import SimpleNamespace
 
 import aiohttp
@@ -69,7 +70,7 @@ class FakeEventClient:
         after_id: int,
     ) -> list[IndexedEvent]:
         self.calls.append((contract, event, limit, after_id))
-        return list(self.batches.get((contract, event), []))
+        return [row for row in self.batches.get((contract, event), []) if row.id > after_id][:limit]
 
 
 class _FakeWebSocket:
@@ -212,12 +213,82 @@ class TestProjectorHelpers(unittest.TestCase):
 
 
 class TestEventProjector(unittest.IsolatedAsyncioTestCase):
+    async def test_projector_resumes_before_applying_a_later_event_from_another_page(self):
+        issues = [_event(i, "Issue") for i in (1, 2, 4)]
+        burns = [_event(i, "Burn") for i in (3, 5)]
+        client = FakeEventClient({("con_example", "Issue"): issues, ("con_example", "Burn"): burns})
+        applied = []
+        with closing(sqlite3.connect(":memory:")) as connection:
+            state = SQLiteProjectionState(connection)
+            state.init_schema()
+
+            def apply(event, _):
+                applied.append(event.id)
+                state.set_int(event.event, event.id)
+                return True
+
+            def resume():
+                return EventProjector(
+                    client=client,
+                    event_sources=[EventSource("con_example", name) for name in ("Issue", "Burn")],
+                    get_cursor=lambda source: state.get_int(source.event),
+                    apply_event=apply,
+                    batch_limit=2,
+                )
+
+            assert await resume().sync_once() == 2
+            assert state.list_ints() == {"Issue": 2}
+            assert await resume().sync_once() == 3
+            assert await resume().sync_once() == 0
+        assert applied == [1, 2, 3, 4, 5]
+
+    async def test_index_advances_between_source_reads(self):
+        client = FakeEventClient({})
+        rows = [_event(1, "Issue")]
+        calls = []
+
+        async def list_events(contract, event, *, limit, after_id):
+            calls.append((event, after_id))
+            if event == "Burn":
+                rows.extend([_event(2, "Issue"), _event(3, "Burn"), _event(4, "Issue")])
+            return [row for row in rows if row.event == event and row.id > after_id][:limit]
+
+        client.list_events = list_events
+        projector = EventProjector(
+            client=client,
+            event_sources=[EventSource("con_example", name) for name in ("Issue", "Burn")],
+            get_cursor=lambda _: 0,
+            apply_event=lambda *_: True,
+            batch_limit=4,
+        )
+        events = await projector.fetch_pending_events()
+        assert [event.id for event in events] == [1, 2, 3]
+        assert calls == [("Issue", 0), ("Burn", 0), ("Issue", 1)]
+
+    async def test_projector_observes_the_node_page_cap(self):
+        issues = [_event(i, "Issue") for i in range(1, 1001)]
+        client = FakeEventClient(
+            {
+                ("con_example", "Issue"): issues,
+                ("con_example", "Burn"): [_event(1002, "Burn")],
+            }
+        )
+        projector = EventProjector(
+            client=client,
+            event_sources=[EventSource("con_example", name) for name in ("Issue", "Burn")],
+            get_cursor=lambda _: 0,
+            apply_event=lambda *_: True,
+            batch_limit=2000,
+        )
+        assert await projector.fetch_pending_events() == issues
+        assert client.calls == [("con_example", "Issue", 1000, 0), ("con_example", "Burn", 1000, 0)]
+
     async def test_sync_once_orders_events_and_passes_hydration(self) -> None:
         client = FakeEventClient(
             {
-                ("con_a", "One"): [_event(2, "One", contract="con_a")],
-                ("con_b", "Two"): [_event(1, "Two", contract="con_b")],
-                ("con_a", "Three"): [_event(3, "Three", contract="con_a")],
+                ("con_a", "One"): [_event(12, "One", contract="con_a")],
+                ("con_b", "Two"): [_event(11, "Two", contract="con_b")],
+                ("con_a", "Three"): [_event(13, "Three", contract="con_a")],
             }
         )
         cursors = {
@@ -262,12 +333,13 @@ class TestEventProjector(unittest.IsolatedAsyncioTestCase):
         processed = await projector.sync_once(on_applied=on_applied)
 
         assert processed == 3
-        assert applied == [(1, "Two"), (2, "One"), (3, "Three")]
-        assert callback_order == [1, 2, 3]
+        assert applied == [(11, "Two"), (12, "One"), (13, "Three")]
+        assert callback_order == [11, 12, 13]
         assert client.calls == [
             ("con_a", "One", 50, 5),
             ("con_b", "Two", 50, 7),
             ("con_a", "Three", 50, 9),
+            ("con_b", "Two", 49, 11),
         ]
 
     async def test_sync_once_wraps_hydration_failures(self) -> None:

@@ -40,11 +40,15 @@ def merged_event_payload(event: IndexedEvent) -> dict[str, Any]:
     return payload
 
 
-def indexed_event_sort_key(event: IndexedEvent) -> tuple[int, int, int]:
+def _event_id(event: IndexedEvent) -> int:
     if event.id is None:
         raise ValueError("Projection requires event IDs")
+    return event.id
+
+
+def indexed_event_sort_key(event: IndexedEvent) -> tuple[int, int, int]:
     return (
-        event.id,
+        _event_id(event),
         event.tx_index or 0,
         event.event_index or 0,
     )
@@ -183,7 +187,8 @@ class EventProjector(Generic[HydrationT]):
         self.get_cursor = get_cursor
         self.apply_event = apply_event
         self.hydrate_event = hydrate_event
-        self.batch_limit = resolved_batch_limit
+        # BDS clamps larger requests. A full page must never look exhausted.
+        self.batch_limit = min(resolved_batch_limit, 1000)
         self.poll_interval_seconds = resolved_poll_interval
 
     def _watcher_mode(self) -> str:
@@ -330,19 +335,49 @@ class EventProjector(Generic[HydrationT]):
 
             await asyncio.sleep(min(1.0, remaining_seconds))
 
-    async def fetch_pending_events(self) -> list[IndexedEvent]:
-        batches = await asyncio.gather(
-            *(
-                self.client.list_events(
-                    event_source.contract,
-                    event_source.event,
-                    limit=self.batch_limit,
-                    after_id=self.get_cursor(event_source),
-                )
-                for event_source in self.event_sources
-            )
+    def _page_end(self, pages: list[list[IndexedEvent]], upper_bound: int) -> int:
+        # An unseen next page could hold the very next ID.
+        for page in pages:
+            if len(page) == self.batch_limit:
+                upper_bound = min(upper_bound, _event_id(page[-1]))
+        return upper_bound
+
+    async def _read_page(
+        self, source: EventSource, after_id: int, limit: int
+    ) -> list[IndexedEvent]:
+        return await self.client.list_events(
+            source.contract, source.event, limit=limit, after_id=after_id
         )
-        pending = [event for batch in batches for event in batch]
+
+    async def _fill_gap(
+        self, source: EventSource, cursor: int, page: list[IndexedEvent], through: int
+    ) -> list[IndexedEvent]:
+        after = _event_id(page[-1]) if page else cursor
+        if after + 1 >= through:
+            return page
+        return page + await self._read_page(source, after, self.batch_limit - len(page))
+
+    async def fetch_pending_events(self) -> list[IndexedEvent]:
+        """Return the prefix that can be applied in ID order across all sources."""
+        sources = [(source, self.get_cursor(source)) for source in self.event_sources]
+        pages = await asyncio.gather(
+            *(self._read_page(source, cursor, self.batch_limit) for source, cursor in sources)
+        )
+        latest = max((_event_id(page[-1]) for page in pages if page), default=0)
+        through = self._page_end(pages, latest)
+
+        # Independent reads can straddle an index commit. Check only the gaps
+        # before the observed boundary, without chasing newer events forever.
+        if len(pages) > 1 and through:
+            pages = await asyncio.gather(
+                *(
+                    self._fill_gap(source, cursor, page, through)
+                    for (source, cursor), page in zip(sources, pages)
+                )
+            )
+            through = self._page_end(pages, through)
+
+        pending = [event for page in pages for event in page if _event_id(event) <= through]
         return sorted(pending, key=indexed_event_sort_key)
 
     async def sync_once(

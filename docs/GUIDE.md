@@ -366,6 +366,13 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+An `EventProjector` reads up to `batch_limit` events per source, capped at
+1,000. It applies the events in increasing ID order across sources. A full
+page can delay later events from other sources until the next call. Keep
+calling `sync_once()` until it returns zero to catch up, or use
+`run_forever()`. Use the same index for every source and save each cursor
+in the same transaction as the change it describes.
+
 Build a resumable SQLite projection:
 
 ```python

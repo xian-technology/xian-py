@@ -6,6 +6,12 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ## Unreleased
 
+### Fixed
+
+- When a projector follows several events, it applies them in ID order across
+  pages. A later event could reach a read model before an earlier event from
+  another source, even when both were already indexed.
+
 ## 0.9.0 - 2026-12-28
 
 ### Breaking
