@@ -132,13 +132,22 @@ def _graphql_events(connection: Any, *, after_id: int | None) -> list[IndexedEve
     return events
 
 
-def _event_page_items(rows: list, cursor: int, after_id: int | None) -> list[IndexedEvent]:
+def _validate_event_cursor(after_id: int | None) -> None:
+    if after_id is not None and type(after_id) is not int:
+        raise ValueError("invalid event cursor")
+
+
+def _event_page_items(rows: list, cursor: int | None, after_id: int | None) -> list[IndexedEvent]:
     # Forward scans use ID order. A newest-first query uses block coordinates instead.
     previous = after_id or 0
     items = []
     for row in rows:
         event_id = row.get("id") if isinstance(row, dict) else None
-        if type(event_id) is not int or not previous < event_id <= cursor:
+        if (
+            type(event_id) is not int
+            or event_id <= previous
+            or (cursor is not None and event_id > cursor)
+        ):
             raise RpcError("invalid event ID in the scanned range")
         items.append(IndexedEvent.from_dict(row))
         if after_id is not None:
@@ -1463,6 +1472,7 @@ class XianAsync:
         after_id: int | None = None,
     ) -> IndexedEventPage:
         """Scan one bounded BDS page. Without after_id, read the newest page."""
+        _validate_event_cursor(after_id)
         if not 1 <= limit <= 1000 or (after_id is not None and after_id < 0):
             raise ValueError("invalid event page limit or cursor")
         fields = event_fields(contract, event, filters)
@@ -1487,6 +1497,7 @@ class XianAsync:
         offset: int = 0,
         after_id: int | None = None,
     ) -> list[IndexedEvent]:
+        _validate_event_cursor(after_id)
         path = f"/events/{contract}/{event}/limit={limit}"
         if after_id is not None:
             path = f"{path}/after_id={after_id}"
@@ -1500,6 +1511,8 @@ class XianAsync:
             payload = None
 
         if isinstance(payload, list):
+            if after_id is not None:
+                return _event_page_items(payload, None, after_id)
             return [IndexedEvent.from_dict(item) for item in payload]
 
         fallback_events = await self._graphql_list_events(
@@ -1834,6 +1847,7 @@ class XianAsync:
         async def wait_for_poll() -> None:
             await asyncio.sleep(poll_interval_seconds)
 
+        _validate_event_cursor(after_id)
         cursor = after_id if after_id is not None else 0
         mode = watcher.mode
         if mode == "poll":

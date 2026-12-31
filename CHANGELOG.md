@@ -8,6 +8,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ### Fixed
 
+- Resumed event reads reject non-integer cursors and stale or out-of-order
+  rows before a projector can apply a payment twice.
 - Event watchers and projectors recover when a node opens a WebSocket
   but never acknowledges the subscription. Previously this could stop
   all delivery on a watch or disable live wakeups on a projector.

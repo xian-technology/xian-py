@@ -110,6 +110,10 @@ asyncio.run(main())
 Use `watch_live()` for events straight from the node, without an index and without
 replay after a disconnect.
 
+To resume a transfer history pass the last integer event ID as `after_id`.
+The SDK checks the entire forward page for increasing IDs before handing
+any payments to a watcher or projector. Gaps between IDs are allowed.
+
 The transport read and total timeouts bound the wait for each subscription
 acknowledgment. If it never arrives, live watches and projectors reconnect.
 An indexed watch in auto mode can continue by polling. Once subscribed,

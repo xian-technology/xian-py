@@ -49,6 +49,7 @@ from xian_py.models import (
     TransactionReceipt,
     TransactionSubmission,
 )
+from xian_py.projectors import EventProjector, EventSource
 from xian_py.wallet import Wallet
 from xian_py.xian import Xian
 from xian_py.xian_async import XianAsync
@@ -2370,6 +2371,49 @@ def test_event_fallback_rejects_an_inconsistent_page_order(ids, after_id):
     client._graphql_query = AsyncMock(return_value=_tx_event_page(ids))
     with pytest.raises(XianException, match="GraphQL event"):
         asyncio.run(client.list_events("currency", "Transfer", after_id=after_id))
+
+
+@pytest.mark.parametrize("ids", [(4, 5), (5, 5), (6, 5), (5, None), (5, 5.5), (5, True)])
+def test_native_event_page_is_validated_before_applying_any_payment(ids):
+    client = XianAsync("http://node")
+    client._abci_query_value = AsyncMock(return_value=[{"id": value} for value in ids])
+    applied = []
+    projector = EventProjector(
+        client=client,
+        event_sources=[EventSource("currency", "Transfer")],
+        get_cursor=lambda _: 4,
+        apply_event=lambda event, _: applied.append(event.id),
+    )
+    with pytest.raises(RpcError, match="event ID"):
+        asyncio.run(projector.sync_once())
+    assert applied == []
+
+
+def test_native_event_list_accepts_gaps_and_keeps_newest_first_reads():
+    client = XianAsync("http://node")
+    rows = [{"id": 5}, {"id": 2**53 + 7}]
+    client._abci_query_value = AsyncMock(side_effect=[rows, [], rows[::-1]])
+
+    def ids(after_id=None):
+        events = asyncio.run(client.list_events("currency", "Transfer", after_id=after_id))
+        return [event.id for event in events]
+
+    assert ids(4) == [5, 2**53 + 7]
+    assert ids(2**53 + 7) == []
+    assert ids() == [2**53 + 7, 5]
+
+
+@pytest.mark.parametrize("after_id", [float("nan"), 1.5, float("inf"), True])
+def test_invalid_event_cursor_cannot_fall_back_to_newest_first(after_id):
+    client = XianAsync("http://node")
+    client._abci_query_value = AsyncMock(return_value=[])
+    with pytest.raises(ValueError, match="cursor"):
+        asyncio.run(client.list_events("currency", "Transfer", after_id=after_id))
+    with pytest.raises(ValueError, match="cursor"):
+        asyncio.run(client.event_page("currency", "Transfer", after_id=after_id))
+    with pytest.raises(ValueError, match="cursor"):
+        asyncio.run(anext(client.watch_events("currency", "Transfer", after_id=after_id)))
+    client._abci_query_value.assert_not_awaited()
 
 
 def test_event_fallback_preserves_bigint_text_and_gaps():
