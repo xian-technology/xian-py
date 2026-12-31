@@ -203,6 +203,7 @@ def _graphql_event_node(
     data_indexed: dict | None = None,
     data: dict | None = None,
     block_height: int = 12,
+    event_index: int = 0,
     created: str = "2026-03-23T12:00:12Z",
 ) -> dict:
     return {
@@ -215,7 +216,9 @@ def _graphql_event_node(
         "dataIndexed": data_indexed or {},
         "data": data or {},
         "created": created,
-        "transactionByTxHash": {"blockHeight": block_height},
+        "blockHeight": str(block_height),
+        "txIndex": 3,
+        "eventIndex": event_index,
     }
 
 
@@ -2191,6 +2194,7 @@ def test_xian_async_list_events_falls_back_to_graphql() -> None:
     assert [event.id for event in events] == [11, 12]
     assert events[0].tx_hash == "TX-11"
     assert events[0].block_height == 12
+    assert (events[0].tx_index, events[0].event_index) == (3, 0)
     graphql_call = client.session.post_calls[1]
     assert "id: rowId" in graphql_call[1]["json"]["query"]
     assert graphql_call[0] == "http://127.0.0.1:26657/graphql"
@@ -2202,7 +2206,8 @@ def test_xian_async_list_events_falls_back_to_graphql() -> None:
     }
 
 
-def test_xian_async_event_fallback_uses_the_configured_sidecar_and_newest_first() -> None:
+@pytest.mark.parametrize("ids", [[], [9]])
+def test_xian_async_event_fallback_uses_the_configured_sidecar_and_newest_first(ids) -> None:
     client = XianAsync(
         "http://127.0.0.1:26657",
         chain_id="xian-local-1",
@@ -2211,11 +2216,14 @@ def test_xian_async_event_fallback_uses_the_configured_sidecar_and_newest_first(
     client._session = _FakeSession(
         post_responses=[
             _FakeResponse({"result": {"response": {"value": None}}}),
-            _FakeResponse({"data": {"allEvents": {"edges": []}}}),
+            _FakeResponse({"data": _tx_event_page(ids)}),
         ]
     )
 
-    assert asyncio.run(client.list_events("currency", "Transfer", limit=2)) == []
+    events = asyncio.run(client.list_events("currency", "Transfer", limit=2))
+    assert [(e.block_height, e.tx_index, e.event_index) for e in events] == [
+        (12, 3, i - 1) for i in ids
+    ]
     url, request = client.session.post_calls[1]
     assert url == "http://127.0.0.1:5000/graphql"
     assert "orderBy: ROW_ID_DESC" in request["json"]["query"]
@@ -2254,6 +2262,7 @@ def test_xian_async_get_events_for_tx_falls_back_to_graphql() -> None:
                                         22,
                                         tx_hash="TX-21",
                                         contract="con_staking_v1",
+                                        event_index=1,
                                         event="Withdraw",
                                         data_indexed={"address": "bob"},
                                         data={"amount": "5"},
@@ -2273,6 +2282,10 @@ def test_xian_async_get_events_for_tx_falls_back_to_graphql() -> None:
         (21, "currency", "Transfer"),
         (22, "con_staking_v1", "Withdraw"),
     ]
+    assert [(e.block_height, e.tx_index, e.event_index) for e in events] == [
+        (12, 3, 0),
+        (12, 3, 1),
+    ]
     graphql_call = client.session.post_calls[1]
     assert graphql_call[0] == "http://127.0.0.1:26657/graphql"
     assert graphql_call[1]["json"]["variables"] == {"txHash": "TX-21"}
@@ -2281,7 +2294,9 @@ def test_xian_async_get_events_for_tx_falls_back_to_graphql() -> None:
 def _tx_event_page(ids, cursor=None):
     return {
         "allEvents": {
-            "edges": [{"node": _graphql_event_node(i, tx_hash="TX-1")} for i in ids],
+            "edges": [
+                {"node": _graphql_event_node(i, tx_hash="TX-1", event_index=i - 1)} for i in ids
+            ],
             "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
         }
     }
@@ -2295,6 +2310,7 @@ def test_transaction_event_fallback_reads_beyond_the_index_page_limit():
     )
     events = asyncio.run(client.get_events_for_tx("TX-1"))
     assert [event.id for event in events] == list(range(1, 1002))
+    assert [event.event_index for event in events] == list(range(1001))
     assert client._graphql_query.await_args.kwargs["variables"] == {
         "txHash": "TX-1",
         "after": "next",

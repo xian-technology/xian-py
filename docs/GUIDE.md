@@ -368,7 +368,9 @@ asyncio.run(main())
 
 When the node cannot serve transaction events directly, `get_events_for_tx`
 reads the full history of that transaction through GraphQL. All pages together
-must fit in `TransportConfig.max_response_bytes`.
+must fit in `TransportConfig.max_response_bytes`. Both this method and
+`list_events` report the event's position in the chain as `block_height`,
+`tx_index` and `event_index` on either read path.
 
 An `EventProjector` reads up to `batch_limit` events per source, capped at
 1,000. It applies the events in increasing ID order across sources. A full

@@ -191,17 +191,12 @@ def _extract_matching_live_events(
 
 
 def _graphql_event_node_to_dict(node: dict[str, Any]) -> dict[str, Any]:
-    transaction = node.get("transactionByTxHash")
-    block_height = None
-    if isinstance(transaction, dict):
-        block_height = _coerce_int(transaction.get("blockHeight"))
-
     return {
         "id": _coerce_int(node.get("id")),
         "tx_hash": node.get("txHash"),
-        "block_height": block_height,
-        "tx_index": None,
-        "event_index": None,
+        "block_height": _coerce_int(node.get("blockHeight")),
+        "tx_index": _coerce_int(node.get("txIndex")),
+        "event_index": _coerce_int(node.get("eventIndex")),
         "contract": node.get("contract"),
         "event": node.get("event"),
         "signer": node.get("signer"),

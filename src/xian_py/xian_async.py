@@ -72,6 +72,24 @@ _SIMULATION_DATETIME_RE = re.compile(
 )
 
 
+_EVENT_FRAGMENT = """
+fragment IndexedEventFields on Event {
+  id: rowId
+  txHash
+  blockHeight
+  txIndex
+  eventIndex
+  contract
+  event
+  signer
+  caller
+  dataIndexed
+  data
+  created: createdAt
+}
+"""
+
+
 @dataclass
 class _GraphQLBudget:
     """A paginated result shares one response limit across all reads."""
@@ -301,22 +319,7 @@ class XianAsync:
             orderBy: ROW_ID_DESC
             condition: {contract: $contract, event: $event}
           ) {
-            edges {
-              node {
-                id: rowId
-                txHash
-                contract
-                event
-                signer
-                caller
-                dataIndexed
-                data
-                created: createdAt
-                transactionByTxHash {
-                  blockHeight
-                }
-              }
-            }
+            edges { node { ...IndexedEventFields } }
           }
         }
         """
@@ -341,22 +344,7 @@ class XianAsync:
                 condition: {contract: $contract, event: $event}
                 filter: {rowId: {greaterThan: $afterId}}
               ) {
-                edges {
-                  node {
-                    id: rowId
-                    txHash
-                    contract
-                    event
-                    signer
-                    caller
-                    dataIndexed
-                    data
-                    created: createdAt
-                    transactionByTxHash {
-                      blockHeight
-                    }
-                  }
-                }
+                edges { node { ...IndexedEventFields } }
               }
             }
             """
@@ -367,7 +355,7 @@ class XianAsync:
                 "afterId": str(after_id),
             }
 
-        data = await self._graphql_query(query, variables=variables)
+        data = await self._graphql_query(query + _EVENT_FRAGMENT, variables=variables)
         return _graphql_events(data.get("allEvents", {}))
 
     async def _graphql_get_events_for_tx(
@@ -383,25 +371,11 @@ class XianAsync:
             filter: {txHash: {equalTo: $txHash}}
           ) {
             pageInfo { hasNextPage endCursor }
-            edges {
-              node {
-                id: rowId
-                txHash
-                contract
-                event
-                signer
-                caller
-                dataIndexed
-                data
-                created: createdAt
-                transactionByTxHash {
-                  blockHeight
-                }
-              }
-            }
+            edges { node { ...IndexedEventFields } }
           }
         }
         """
+        query += _EVENT_FRAGMENT
         variables = {"txHash": tx_hash}
         budget = _GraphQLBudget(self.config.transport.max_response_bytes)
         seen: set[str] = set()

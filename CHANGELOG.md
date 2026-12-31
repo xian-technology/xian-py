@@ -8,6 +8,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ### Fixed
 
+- `list_events` and `get_events_for_tx` preserve transaction and event indexes
+  when reading history through GraphQL. Both indexes used to be missing.
 - When a projector follows several events, it applies them in ID order across
   pages. A later event could reach a read model before an earlier event from
   another source, even when both were already indexed.
