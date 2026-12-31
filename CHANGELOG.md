@@ -8,6 +8,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ### Fixed
 
+- GraphQL event reads reject missing and repeated rows, invalid event IDs
+  and inconsistent page order. Previously a malformed page could silently
+  drop a payment or count it twice.
 - `event_page` rejects repeated and out-of-range events when reading forward
   from a cursor, so a stale page cannot replay earlier payments.
 - `list_events` and `get_events_for_tx` preserve transaction and event indexes

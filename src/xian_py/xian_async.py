@@ -97,15 +97,37 @@ class _GraphQLBudget:
     remaining: int
 
 
-def _graphql_events(connection: dict[str, Any]) -> list[IndexedEvent]:
-    edges = connection.get("edges", [])
+def _graphql_event(edge: Any) -> IndexedEvent:
+    node = edge.get("node") if isinstance(edge, dict) else None
+    if not isinstance(node, dict):
+        raise XianException("Unexpected GraphQL event payload")
+    # PostGraphile can return BIGINT as decimal text. Never round a cursor.
+    value = node.get("id")
+    if type(value) is not int and not (
+        isinstance(value, str) and value.isascii() and value.isdecimal()
+    ):
+        raise XianException("Invalid GraphQL event ID")
+    return IndexedEvent.from_dict(_graphql_event_node_to_dict(node))
+
+
+def _graphql_events(connection: Any, *, after_id: int | None) -> list[IndexedEvent]:
+    edges = connection.get("edges") if isinstance(connection, dict) else None
     if not isinstance(edges, list):
         raise XianException("Unexpected GraphQL event payload")
-    return [
-        IndexedEvent.from_dict(_graphql_event_node_to_dict(edge["node"]))
-        for edge in edges
-        if isinstance(edge, dict) and isinstance(edge.get("node"), dict)
-    ]
+    events = []
+    previous = after_id
+    for edge in edges:
+        event = _graphql_event(edge)
+        if event.id is None or event.id <= 0:
+            raise XianException("Invalid GraphQL event ID")
+        # These queries explicitly order by rowId. Resume only from a complete page.
+        if previous is not None and (
+            event.id <= previous if after_id is not None else event.id >= previous
+        ):
+            raise XianException("Unexpected GraphQL event order")
+        previous = event.id
+        events.append(event)
+    return events
 
 
 def _event_page_items(rows: list, cursor: int, after_id: int | None) -> list[IndexedEvent]:
@@ -370,7 +392,7 @@ class XianAsync:
             }
 
         data = await self._graphql_query(query + _EVENT_FRAGMENT, variables=variables)
-        return _graphql_events(data.get("allEvents", {}))
+        return _graphql_events(data.get("allEvents"), after_id=after_id)
 
     async def _graphql_get_events_for_tx(
         self,
@@ -397,9 +419,11 @@ class XianAsync:
         while True:
             data = await self._graphql_query(query, variables=variables, budget=budget)
             connection = data.get("allEvents", {})
-            events.extend(_graphql_events(connection))
-            page = connection.get("pageInfo", {})
-            if page.get("hasNextPage") is False:
+            events.extend(_graphql_events(connection, after_id=events[-1].id if events else 0))
+            page = connection.get("pageInfo")
+            if not isinstance(page, dict) or type(page.get("hasNextPage")) is not bool:
+                raise XianException("Invalid GraphQL event page")
+            if not page["hasNextPage"]:
                 return events
             cursor = page.get("endCursor")
             if not isinstance(cursor, str) or not cursor or cursor in seen:

@@ -2317,6 +2317,68 @@ def test_transaction_event_fallback_reads_beyond_the_index_page_limit():
     }
 
 
+@pytest.mark.parametrize("event_id", [1, 2, 2.5, True, False, None, "3.5", " "])
+def test_transaction_event_fallback_rejects_invalid_or_repeated_rows(event_id):
+    client = XianAsync("http://127.0.0.1:26657")
+    client._abci_query_value = AsyncMock(return_value=None)
+    last = _tx_event_page([3])
+    last["allEvents"]["edges"][0]["node"]["id"] = event_id
+    client._graphql_query = AsyncMock(side_effect=[_tx_event_page([1, 2], "next"), last])
+    with pytest.raises(XianException, match="GraphQL event"):
+        asyncio.run(client.get_events_for_tx("TX-1"))
+
+
+@pytest.mark.parametrize("edge", [None, {}, {"node": None}])
+def test_event_fallback_refuses_to_skip_a_missing_payment(edge):
+    client = XianAsync("http://127.0.0.1:26657")
+    client._abci_query_value = AsyncMock(return_value=None)
+    page = _tx_event_page([5, 7])
+    page["allEvents"]["edges"].insert(1, edge)
+    client._graphql_query = AsyncMock(return_value=page)
+    with pytest.raises(XianException, match="GraphQL event"):
+        asyncio.run(client.list_events("currency", "Transfer", after_id=4))
+
+
+@pytest.mark.parametrize("ids, after_id", [([3, 5], 3), ([4, 4], 3), ([5, 4], 3), ([5, 6], None)])
+def test_event_fallback_rejects_an_inconsistent_page_order(ids, after_id):
+    client = XianAsync("http://127.0.0.1:26657")
+    client._abci_query_value = AsyncMock(return_value=None)
+    client._graphql_query = AsyncMock(return_value=_tx_event_page(ids))
+    with pytest.raises(XianException, match="GraphQL event"):
+        asyncio.run(client.list_events("currency", "Transfer", after_id=after_id))
+
+
+def test_event_fallback_preserves_bigint_text_and_gaps():
+    client = XianAsync("http://127.0.0.1:26657")
+    client._abci_query_value = AsyncMock(return_value=None)
+    page = _tx_event_page([2, 1])
+    ids = [2**53 + 7, 2**53 + 1]
+    for event_id, edge in zip(ids, page["allEvents"]["edges"], strict=True):
+        edge["node"]["id"] = str(event_id)
+    client._graphql_query = AsyncMock(return_value=page)
+    events = asyncio.run(client.list_events("currency", "Transfer"))
+    assert [event.id for event in events] == ids
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("pageInfo", None),
+        ("pageInfo", {"hasNextPage": "false", "endCursor": "next"}),
+        ("edges", None),
+    ],
+)
+def test_transaction_event_fallback_rejects_an_incomplete_page(field, value):
+    client = XianAsync("http://127.0.0.1:26657")
+    client._abci_query_value = AsyncMock(return_value=None)
+    page = _tx_event_page([1])
+    page["allEvents"][field] = value
+    client._graphql_query = AsyncMock(side_effect=[page, _tx_event_page([2])])
+    with pytest.raises(XianException, match="GraphQL event"):
+        asyncio.run(client.get_events_for_tx("TX-1"))
+    client._graphql_query.assert_awaited_once()
+
+
 def test_transaction_event_fallback_rejects_a_stalled_cursor():
     client = XianAsync("http://127.0.0.1:26657")
     client._abci_query_value = AsyncMock(return_value=None)
