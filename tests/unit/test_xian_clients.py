@@ -4233,6 +4233,66 @@ def test_bad_event_filters_fail_before_connect(filters):
             next(client.watch_live_events("currency", "Transfer", filters=filters))
 
 
+@pytest.mark.parametrize(
+    "items",
+    [
+        [{"id": 4}],
+        [{"id": 5}, {"id": 5}],
+        [{"id": 7}, {"id": 6}],
+        [{"id": 9}],
+        [{}],
+        [None],
+    ],
+)
+def test_filtered_event_page_rejects_repeated_or_out_of_range_events(items):
+    async def run():
+        async with XianAsync("http://node") as client:
+            client._abci_query_value = AsyncMock(
+                return_value={"items": items, "scanned_id": 8, "full": False}
+            )
+            with pytest.raises(RpcError):
+                await client.event_page("currency", "Transfer", after_id=4)
+
+    asyncio.run(run())
+
+
+def test_filtered_event_page_preserves_newest_block_order_without_a_forward_cursor():
+    async def run():
+        async with XianAsync("http://node") as client:
+            client._abci_query_value = AsyncMock(
+                side_effect=[
+                    {"items": [{"id": 8}, {"id": 1}], "scanned_id": 8, "full": True},
+                    {"items": [], "scanned_id": 8, "full": False},
+                ]
+            )
+            page = await client.event_page("currency", "Transfer")
+            assert [item.id for item in page.items] == [8, 1]
+            last = await client.event_page("currency", "Transfer", after_id=page.scanned_id)
+            assert last.scanned_id == 8 and not last.items and not last.full
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        {"items": None, "scanned_id": 5, "full": False},
+        {"items": [], "scanned_id": 5},
+        {"items": [], "scanned_id": "5", "full": False},
+        {"items": [], "scanned_id": 4, "full": True},
+        {"items": [], "scanned_id": 3, "full": False},
+    ],
+)
+def test_filtered_event_page_rejects_bad_scan_metadata(page):
+    async def run():
+        async with XianAsync("http://node") as client:
+            client._abci_query_value = AsyncMock(return_value=page)
+            with pytest.raises(RpcError):
+                await client.event_page("currency", "Transfer", after_id=4)
+
+    asyncio.run(run())
+
+
 def test_filtered_event_page_preserves_the_scan_cursor_and_never_falls_back():
     async def run():
         async with XianAsync("http://node") as client:

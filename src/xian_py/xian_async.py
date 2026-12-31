@@ -108,6 +108,20 @@ def _graphql_events(connection: dict[str, Any]) -> list[IndexedEvent]:
     ]
 
 
+def _event_page_items(rows: list, cursor: int, after_id: int | None) -> list[IndexedEvent]:
+    # Forward scans use ID order. A newest-first query uses block coordinates instead.
+    previous = after_id or 0
+    items = []
+    for row in rows:
+        event_id = row.get("id") if isinstance(row, dict) else None
+        if type(event_id) is not int or not previous < event_id <= cursor:
+            raise RpcError("invalid event ID in the scanned range")
+        items.append(IndexedEvent.from_dict(row))
+        if after_id is not None:
+            previous = event_id
+    return items
+
+
 def _indexed_event_page(page: Any, after_id: int | None) -> IndexedEventPage:
     if not isinstance(page, dict) or not isinstance(page.get("items"), list):
         raise RpcError("invalid indexed event page")
@@ -117,7 +131,7 @@ def _indexed_event_page(page: Any, after_id: int | None) -> IndexedEventPage:
     if after_id is not None and (cursor < after_id or (page["full"] and cursor == after_id)):
         raise RpcError("event page cursor did not advance")
     return IndexedEventPage(
-        [IndexedEvent.from_dict(item) for item in page["items"]], cursor, page["full"]
+        _event_page_items(page["items"], cursor, after_id), cursor, page["full"]
     )
 
 

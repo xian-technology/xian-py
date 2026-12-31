@@ -8,6 +8,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ### Fixed
 
+- `event_page` rejects repeated and out-of-range events when reading forward
+  from a cursor, so a stale page cannot replay earlier payments.
 - `list_events` and `get_events_for_tx` preserve transaction and event indexes
   when reading history through GraphQL. Both indexes used to be missing.
 - When a projector follows several events, it applies them in ID order across
