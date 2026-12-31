@@ -1895,6 +1895,28 @@ def test_xian_async_exposes_developer_rewards_as_typed_model() -> None:
     assert summary.tx_count == 4
 
 
+@pytest.mark.parametrize(
+    ("address", "include_zero", "suffix"),
+    [
+        ("alice", False, ""),
+        ("alice", True, "/include_zero=true"),
+        ("team/include_zero=true", False, "/include_zero=false"),
+        ("team/offset=9", False, "/include_zero=false"),
+        ("/team//treasury/", False, "/include_zero=false"),
+        ("team/include_zero=false", True, "/include_zero=true"),
+    ],
+)
+def test_token_balance_options_are_separate_from_the_account(
+    address: str, include_zero: bool, suffix: str
+) -> None:
+    client = XianAsync("http://node", chain_id="xian-local-1")
+    with patch.object(client, "_abci_query_value", AsyncMock(return_value={"items": []})) as query:
+        asyncio.run(
+            client.get_token_balances(address, limit=3, offset=2, include_zero=include_zero)
+        )
+    query.assert_awaited_once_with(f"/token_balances/{address}/limit=3/offset=2{suffix}")
+
+
 def test_xian_async_exposes_token_balances_as_typed_page() -> None:
     client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
 

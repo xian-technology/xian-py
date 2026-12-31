@@ -8,6 +8,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ### Fixed
 
+- Token balance queries keep slashes and segments like `/include_zero=true`
+  in an account name separate from the query options.
 - The SDK rejects invalid receipt wait times before sending transactions
   or creating account upgrade files. An upgrade also limits its polling
   sleep to the time remaining before the deadline.

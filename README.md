@@ -42,6 +42,9 @@ flowchart LR
 
 Indexed history (events, balances, transactions by sender) needs a node that runs
 the BDS index. State, simulation and transactions work with every node.
+Pass the complete account name to `get_token_balances`, including any
+slashes. The client sends all three pagination and balance options for
+such accounts so the node can distinguish them from the name.
 
 ## Quick Start
 

@@ -1319,8 +1319,9 @@ class XianAsync:
     ) -> TokenBalancePage:
         address = address or self.wallet.public_key
         path = f"/token_balances/{address}/limit={limit}/offset={offset}"
-        if include_zero:
-            path = f"{path}/include_zero=true"
+        # A complete option suffix keeps account segments such as /include_zero=true literal.
+        if include_zero or "/" in address:
+            path += f"/include_zero={'true' if include_zero else 'false'}"
         payload = await self._abci_query_value(path)
         if not isinstance(payload, dict):
             raise XianException("Unexpected token balances payload")
