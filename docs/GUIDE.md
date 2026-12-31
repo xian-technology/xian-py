@@ -366,6 +366,10 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+When the node cannot serve transaction events directly, `get_events_for_tx`
+reads the full history of that transaction through GraphQL. All pages together
+must fit in `TransportConfig.max_response_bytes`.
+
 An `EventProjector` reads up to `batch_limit` events per source, capped at
 1,000. It applies the events in increasing ID order across sources. A full
 page can delay later events from other sources until the next call. Keep

@@ -5,6 +5,7 @@ import json
 import re
 from base64 import b64decode
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Literal, Optional
@@ -36,6 +37,7 @@ from xian_py.config import (
 from xian_py.event_filters import EventFilters, build_event_query, event_fields
 from xian_py.exception import (
     AbciError,
+    ResponseTooLargeError,
     RpcError,
     SimulationError,
     TokenNotFoundError,
@@ -68,6 +70,24 @@ from xian_py.wallet import Wallet
 _SIMULATION_DATETIME_RE = re.compile(
     r"(?<=:\s)(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?)(?=[,}])"
 )
+
+
+@dataclass
+class _GraphQLBudget:
+    """A paginated result shares one response limit across all reads."""
+
+    remaining: int
+
+
+def _graphql_events(connection: dict[str, Any]) -> list[IndexedEvent]:
+    edges = connection.get("edges", [])
+    if not isinstance(edges, list):
+        raise XianException("Unexpected GraphQL event payload")
+    return [
+        IndexedEvent.from_dict(_graphql_event_node_to_dict(edge["node"]))
+        for edge in edges
+        if isinstance(edge, dict) and isinstance(edge.get("node"), dict)
+    ]
 
 
 def _indexed_event_page(page: Any, after_id: int | None) -> IndexedEventPage:
@@ -222,7 +242,11 @@ class XianAsync:
         query: str,
         *,
         variables: dict[str, Any],
+        budget: _GraphQLBudget | None = None,
     ) -> dict[str, Any]:
+        if budget is None:
+            budget = _GraphQLBudget(self.config.transport.max_response_bytes)
+
         async def do_request() -> dict[str, Any]:
             try:
                 async with self.session.post(
@@ -232,11 +256,9 @@ class XianAsync:
                 ) as response:
                     if hasattr(response, "raise_for_status"):
                         response.raise_for_status()
-                    payload = json.loads(
-                        await tr.read_limited_body(
-                            response, self.config.transport.max_response_bytes
-                        )
-                    )
+                    body = await tr.read_limited_body(response, budget.remaining)
+                    payload = json.loads(body)
+                    budget.remaining -= len(body)
             except XianException:
                 raise
             except Exception as exc:
@@ -346,31 +368,21 @@ class XianAsync:
             }
 
         data = await self._graphql_query(query, variables=variables)
-        edges = data.get("allEvents", {}).get("edges", [])
-        if not isinstance(edges, list):
-            raise XianException("Unexpected GraphQL event payload")
-
-        events: list[IndexedEvent] = []
-        for edge in edges:
-            if not isinstance(edge, dict):
-                continue
-            node = edge.get("node")
-            if not isinstance(node, dict):
-                continue
-            events.append(IndexedEvent.from_dict(_graphql_event_node_to_dict(node)))
-        return events
+        return _graphql_events(data.get("allEvents", {}))
 
     async def _graphql_get_events_for_tx(
         self,
         tx_hash: str,
     ) -> list[IndexedEvent]:
         query = """
-        query EventsForTx($txHash: String!) {
+        query EventsForTx($txHash: String!, $after: Cursor) {
           allEvents(
             first: 1000
+            after: $after
             orderBy: ROW_ID_ASC
             filter: {txHash: {equalTo: $txHash}}
           ) {
+            pageInfo { hasNextPage endCursor }
             edges {
               node {
                 id: rowId
@@ -390,20 +402,22 @@ class XianAsync:
           }
         }
         """
-        data = await self._graphql_query(query, variables={"txHash": tx_hash})
-        edges = data.get("allEvents", {}).get("edges", [])
-        if not isinstance(edges, list):
-            raise XianException("Unexpected GraphQL event payload")
-
+        variables = {"txHash": tx_hash}
+        budget = _GraphQLBudget(self.config.transport.max_response_bytes)
+        seen: set[str] = set()
         events: list[IndexedEvent] = []
-        for edge in edges:
-            if not isinstance(edge, dict):
-                continue
-            node = edge.get("node")
-            if not isinstance(node, dict):
-                continue
-            events.append(IndexedEvent.from_dict(_graphql_event_node_to_dict(node)))
-        return events
+        while True:
+            data = await self._graphql_query(query, variables=variables, budget=budget)
+            connection = data.get("allEvents", {})
+            events.extend(_graphql_events(connection))
+            page = connection.get("pageInfo", {})
+            if page.get("hasNextPage") is False:
+                return events
+            cursor = page.get("endCursor")
+            if not isinstance(cursor, str) or not cursor or cursor in seen:
+                raise XianException("Invalid GraphQL event cursor")
+            seen.add(cursor)
+            variables = {"txHash": tx_hash, "after": cursor}
 
     async def ensure_chain_id(self) -> None:
         if not self._chain_id_set:
@@ -495,6 +509,8 @@ class XianAsync:
 
     def _is_retryable_read_error(self, exc: Exception) -> bool:
         retry = self.config.retry
+        if isinstance(exc, ResponseTooLargeError):
+            return False
         if retry.retry_transport_errors and isinstance(exc, TransportError):
             return True
         if retry.retry_rpc_errors and isinstance(exc, RpcError):

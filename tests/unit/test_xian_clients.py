@@ -18,11 +18,13 @@ from xian_py.config import (
     RetryEvent,
     RetryPolicy,
     SubmissionConfig,
+    TransportConfig,
     WatcherConfig,
     XianClientConfig,
 )
 from xian_py.exception import (
     AbciError,
+    ResponseTooLargeError,
     RpcError,
     SimulationError,
     TokenNotFoundError,
@@ -2237,6 +2239,7 @@ def test_xian_async_get_events_for_tx_falls_back_to_graphql() -> None:
                 {
                     "data": {
                         "allEvents": {
+                            "pageInfo": {"hasNextPage": False, "endCursor": "last"},
                             "edges": [
                                 {
                                     "node": _graphql_event_node(
@@ -2256,7 +2259,7 @@ def test_xian_async_get_events_for_tx_falls_back_to_graphql() -> None:
                                         data={"amount": "5"},
                                     )
                                 },
-                            ]
+                            ],
                         }
                     }
                 }
@@ -2273,6 +2276,53 @@ def test_xian_async_get_events_for_tx_falls_back_to_graphql() -> None:
     graphql_call = client.session.post_calls[1]
     assert graphql_call[0] == "http://127.0.0.1:26657/graphql"
     assert graphql_call[1]["json"]["variables"] == {"txHash": "TX-21"}
+
+
+def _tx_event_page(ids, cursor=None):
+    return {
+        "allEvents": {
+            "edges": [{"node": _graphql_event_node(i, tx_hash="TX-1")} for i in ids],
+            "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
+        }
+    }
+
+
+def test_transaction_event_fallback_reads_beyond_the_index_page_limit():
+    client = XianAsync("http://127.0.0.1:26657")
+    client._abci_query_value = AsyncMock(side_effect=AbciError("no index"))
+    client._graphql_query = AsyncMock(
+        side_effect=[_tx_event_page(range(1, 1001), "next"), _tx_event_page([1001])]
+    )
+    events = asyncio.run(client.get_events_for_tx("TX-1"))
+    assert [event.id for event in events] == list(range(1, 1002))
+    assert client._graphql_query.await_args.kwargs["variables"] == {
+        "txHash": "TX-1",
+        "after": "next",
+    }
+
+
+def test_transaction_event_fallback_rejects_a_stalled_cursor():
+    client = XianAsync("http://127.0.0.1:26657")
+    client._abci_query_value = AsyncMock(return_value=None)
+    client._graphql_query = AsyncMock(
+        side_effect=[_tx_event_page([1], "same"), _tx_event_page([2], "same")]
+    )
+    with pytest.raises(XianException, match="cursor"):
+        asyncio.run(client.get_events_for_tx("TX-1"))
+
+
+def test_transaction_event_fallback_shares_the_response_limit_across_pages():
+    first = {"data": _tx_event_page([1], "next")}
+    second = {"data": _tx_event_page([2])}
+    config = XianClientConfig(
+        transport=TransportConfig(max_response_bytes=len(json.dumps(first)) + 5)
+    )
+    session = _FakeSession(post_responses=[_FakeResponse(first), _FakeResponse(second)])
+    client = XianAsync("http://127.0.0.1:26657", session=session, config=config)
+    client._abci_query_value = AsyncMock(return_value=None)
+    with pytest.raises(ResponseTooLargeError):
+        asyncio.run(client.get_events_for_tx("TX-1"))
+    assert len(session.post_calls) == 2
 
 
 def test_sync_client_reuses_background_runtime_until_closed() -> None:

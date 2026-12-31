@@ -11,6 +11,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 - When a projector follows several events, it applies them in ID order across
   pages. A later event could reach a read model before an earlier event from
   another source, even when both were already indexed.
+- `get_events_for_tx` follows every GraphQL page. Transactions with more
+  than 1,000 events could appear incomplete. The pages share one response
+  size limit, and oversized reads fail without a retry.
 
 ## 0.9.0 - 2026-12-28
 
