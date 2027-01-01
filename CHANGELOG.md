@@ -6,6 +6,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ## Unreleased
 
+## 0.10.0 - 2027-01-01
+
 ### Added
 
 - Read execution fees from simulations or use `get_fee_policy()` before

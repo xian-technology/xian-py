@@ -3,7 +3,7 @@
   "components": {
     "xian-contracting": {
       "repository": "xian-technology/xian-contracting",
-      "ref": "22ab2132786756321cb440b114a094a29ea2fb8d",
+      "ref": "5c6998e0dd119a7da67a0302a5e42aae7d2b4d96",
       "packages": {
         "xian-tech-accounts": {
           "version": "0.3.0",
@@ -14,7 +14,7 @@
           "path": "packages/xian-compiler-core/pyproject.toml"
         },
         "xian-tech-runtime-types": {
-          "version": "0.1.9",
+          "version": "0.2.0",
           "path": "packages/xian-runtime-types/pyproject.toml"
         }
       }
