@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from xian_py.exception import TransactionError
+from xian_py.fees import VM_MAX_TX_CHI
 
 # Chi added to the simulated estimate. A simulation is exact for the state it
 # ran on, but a transaction that lands between simulation and execution can
@@ -51,7 +52,7 @@ _CALL_MARGINS = {
 # Every DAO is a contract of its own, so these are known by their function.
 _DAO_FUNCTIONS = frozenset({"propose", "vote"})
 
-# The chain's per-transaction chi cap (genesis fee policy ``max_tx_chi``).
+# Default per-transaction cap for older simulations without a fee quote.
 # CheckTx refuses a transaction that supplies more.
 MAX_TX_CHI = 200_000
 
@@ -63,13 +64,23 @@ def chi_estimate_margin(contract: str | None = None, function: str | None = None
     return _CALL_MARGINS.get((contract, function), CHI_ESTIMATE_MARGIN)
 
 
-def chi_to_supply(estimated: int, contract: str | None = None, function: str | None = None) -> int:
+def chi_to_supply(
+    estimated: int,
+    contract: str | None = None,
+    function: str | None = None,
+    *,
+    max_tx_chi: int = MAX_TX_CHI,
+) -> int:
     """The chi to supply for a call whose simulation used ``estimated`` chi.
 
     Name the call: some calls need a larger margin (``chi_estimate_margin``)."""
-    if estimated > MAX_TX_CHI:
+    if type(max_tx_chi) is not int or not 0 < max_tx_chi <= VM_MAX_TX_CHI:
+        raise TransactionError("Invalid transaction chi limit")
+    if type(estimated) is not int or estimated < 0:
+        raise TransactionError("Invalid chi estimate")
+    if estimated > max_tx_chi:
         raise TransactionError(
             f"the simulated cost of {estimated} chi exceeds the per-transaction "
-            f"limit of {MAX_TX_CHI} chi"
+            f"limit of {max_tx_chi} chi"
         )
-    return min(estimated + chi_estimate_margin(contract, function), MAX_TX_CHI)
+    return min(estimated + chi_estimate_margin(contract, function), max_tx_chi)

@@ -6,6 +6,14 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ## Unreleased
 
+### Added
+
+- Read execution fees from simulations or use `get_fee_policy()` before
+  a call. `execution_fee` and `fee_reservation` return exact XIAN amounts.
+- Automatic chi margins respect the simulated chain cap. Pass
+  `max_tx_chi` to `chi_to_supply` to apply the same cap when preparing a
+  transaction manually.
+
 ### Fixed
 
 - Filtered event pages reject non-integer limits before the node can

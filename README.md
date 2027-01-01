@@ -87,6 +87,15 @@ The client estimates the chi, signs, sends and waits for the receipt.
 
 ## Common Tasks
 
+### Check the cost of a transaction
+
+Use `fee_policy_from_simulation(estimate["simulation"])` to read the mode,
+rate and chi cap. Before simulation or with an older node, use
+`client.get_fee_policy()`. For a maximum transfer, keep
+`fee_reservation(chi_supplied, policy)` XIAN available for the full signed
+budget. The [chi guide](https://github.com/xian-technology/xian-py/blob/main/docs/GUIDE.md#chi-estimates)
+shows how the estimate, margin and balance requirement fit together.
+
 ### Follow events
 
 `watch` reads indexed events and can resume from the last event ID. WebSocket
@@ -195,7 +204,7 @@ Runnable programs live in [`examples/`](https://github.com/xian-technology/xian-
   - `xian.py`, `xian_async.py` — the sync and async clients
   - `application_clients.py` — helper clients for contracts, tokens, events and
     state keys
-  - `transaction.py`, `wallet.py`, `crypto.py`, `chi.py`, `nonce.py` — building,
+  - `transaction.py`, `wallet.py`, `crypto.py`, `chi.py`, `fees.py`, `nonce.py` — building,
     signing and submitting transactions
   - `account.py`, `hybrid.py`, `account_master.py`, `signers.py`, `permits.py` — hybrid accounts
     and permits

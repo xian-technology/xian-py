@@ -111,7 +111,7 @@ Estimate chi, submit a transaction, and wait for finality:
 ```python
 import os
 
-from xian_py import Wallet, Xian, chi_to_supply
+from xian_py import Wallet, Xian, chi_to_supply, fee_policy_from_simulation, fee_reservation
 
 wallet = Wallet(private_key=os.environ["XIAN_PRIVATE_KEY"])
 
@@ -121,10 +121,18 @@ with Xian("http://127.0.0.1:26657", wallet=wallet) as client:
         "transfer",
         {"to": os.environ["XIAN_RECIPIENT"], "amount": 5},
     )
+    simulation = estimate["simulation"]
+    if simulation["status"] != 0:
+        raise RuntimeError(simulation["result"])
+    policy = fee_policy_from_simulation(simulation) or client.get_fee_policy()
+    budget = chi_to_supply(
+        estimate["estimated"], "currency", "transfer", max_tx_chi=policy["max_tx_chi"]
+    )
+    print("XIAN required for fees", fee_reservation(budget, policy))
     submission = client.token().transfer(
         os.environ["XIAN_RECIPIENT"],
         5,
-        chi=chi_to_supply(estimate["estimated"]),
+        chi=budget,
         mode="checktx",
         wait_for_tx=True,
     )
@@ -147,11 +155,27 @@ from the `commit` response or by polling with `wait_for_tx=True`.
 ### Chi estimates
 
 `estimate_chi` returns the simulated `estimated` chi with the full
-`simulation`. `chi_to_supply(estimated)` turns it into the chi to supply: the
-estimate plus `CHI_ESTIMATE_MARGIN` (2 chi), never more than the chain's
-per-transaction cap `MAX_TX_CHI` (200,000); an estimate above the cap raises
-`TransactionError`. Automatic sends use the same rule, and an explicit `chi`
-always wins unchanged. The margin covers a transaction that lands between
+`simulation`. Completed simulations include `tx_fee_mode`, the chain cap
+`max_tx_chi`, `chi_rate` as a string in chi per XIAN and `estimated_fee`
+as a decimal string in XIAN. `fee_policy_from_simulation` checks the quote
+and returns a policy with an integer rate. It returns `None` if all fee
+fields are absent. In that case, or before simulation, `get_fee_policy()`
+reads both committed records at the same height. A malformed policy or a
+failed read must stop fee calculation.
+
+Only `free_metered` means the execution fee is waived. On `paid_metered`
+chains, `execution_fee(chi, policy)` truncates to 30 fractional digits,
+just like `estimated_fee`. Even a paid estimate can round to zero. To set
+a maximum transfer, subtract `fee_reservation(budget, policy)` from the
+available XIAN using exact arithmetic. This rounds the whole supplied chi
+budget up to 30 fractional digits to cover admission. Both helpers return
+`Decimal`. Separate private payment requirements still apply.
+
+`chi_to_supply(estimated, contract, function, max_tx_chi=cap)` adds a margin
+of `CHI_ESTIMATE_MARGIN` (2 chi) for ordinary calls. It clips the margin to
+the cap and raises `TransactionError` when the estimate already exceeds it.
+Automatic sends use the cap in the simulation. The default without a cap
+is `MAX_TX_CHI` (200,000). An explicit `chi` always wins unchanged. The margin covers a transaction that lands between
 the estimate and execution and grows a stored value by a byte, which costs one
 chi more; a paid transaction pays half of the chi it leaves unused, so the
 margin costs at most one chi. Withdrawals from a validator (`undelegate`,

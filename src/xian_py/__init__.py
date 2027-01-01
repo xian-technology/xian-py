@@ -44,6 +44,7 @@ from xian_py.exception import (
     TxTimeoutError,
     XianException,
 )
+from xian_py.fees import FeePolicy, execution_fee, fee_policy_from_simulation, fee_reservation
 from xian_py.markets import DexMarketHistory, DexPoolFill
 from xian_py.models import (
     BdsStatus,
@@ -134,6 +135,7 @@ __all__ = [
     "EventProjector",
     "EventProjectorError",
     "EventSource",
+    "FeePolicy",
     "IndexedBlock",
     "IndexedEvent",
     "IndexedEventPage",
@@ -193,6 +195,9 @@ __all__ = [
     "construct_permit_message",
     "decode_json_header",
     "encode_json_header",
+    "execution_fee",
+    "fee_policy_from_simulation",
+    "fee_reservation",
     "generate_payment_id",
     "indexed_event_sort_key",
     "is_valid_payment_id",

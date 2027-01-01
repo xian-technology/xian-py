@@ -32,9 +32,11 @@ integer account index, not a path list. This pre-launch change intentionally
 changes accounts previously derived through the path API. It does not change
 Ethereum derivation or existing private-key imports.
 
-Automatic chi supplies the simulated `chi_used` plus a fixed
-`CHI_ESTIMATE_MARGIN` of 2 chi, capped at `MAX_TX_CHI` (200,000), through the
-new `chi_to_supply(estimated)` helper. The old configurable chi headroom
+Automatic chi adds a call-specific margin to the simulated `chi_used`,
+normally `CHI_ESTIMATE_MARGIN` (2 chi). The simulation’s `max_tx_chi`
+caps this supply. `chi_to_supply(estimated, contract, function, max_tx_chi=cap)`
+uses the same rule. Omitting the keyword or using an older simulation keeps
+the previous `MAX_TX_CHI` default (200,000). The old configurable chi headroom
 rule is removed: `suggest_chi_supplied`, `DEFAULT_CHI_MARGIN`,
 `DEFAULT_MIN_CHI_HEADROOM`, `SubmissionConfig.chi_margin` and
 `SubmissionConfig.min_chi_headroom`, the `XianAsync.DEFAULT_CHI_MARGIN` and
@@ -71,7 +73,7 @@ Release checklist:
   submission path in release notes
 - call out removed low-level transaction sync wrappers and the removed
   `EthereumWallet.public_key` address alias
-- call out the removed chi headroom API and the fixed 2-chi estimate margin
+- call out the removed chi headroom API and call-specific estimate margins
   (`chi_to_supply`, `CHI_ESTIMATE_MARGIN`, `MAX_TX_CHI`)
 - done: downstream examples use `deploy_contract(...)` / source submission
 - keep `/contract_source/<name>` and `/contract_ir/<name>` as the explicit SDK

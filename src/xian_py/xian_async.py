@@ -31,7 +31,7 @@ from xian_py.application_clients import (
     AsyncStateKeyClient,
     AsyncTokenClient,
 )
-from xian_py.chi import chi_to_supply
+from xian_py.chi import MAX_TX_CHI, chi_to_supply
 from xian_py.config import (
     RetryEvent,
     XianClientConfig,
@@ -50,6 +50,7 @@ from xian_py.exception import (
     TxNotFoundError,
     XianException,
 )
+from xian_py.fees import FeePolicy, committed_fee_policy, fee_policy_from_simulation
 from xian_py.markets import MARKET_HISTORY_QUERY, DexMarketHistory
 from xian_py.models import (
     BdsStatus,
@@ -569,7 +570,7 @@ class XianAsync:
         except (TypeError, ValueError) as exc:
             raise AbciError("Malformed account registry response", details={"path": path}) from exc
 
-    async def _abci_query_value(self, path: str) -> Any:
+    async def _abci_response(self, path: str) -> dict:
         data = await self._retry_read(
             lambda: tr.abci_query_async(
                 self.node_url,
@@ -578,7 +579,22 @@ class XianAsync:
                 max_response_bytes=self.config.transport.max_response_bytes,
             )
         )
-        response = data["result"]["response"]
+        return data["result"]["response"]
+
+    async def get_fee_policy(self) -> FeePolicy:
+        """Read a matching committed fee policy and rate before or without simulation."""
+        for _ in range(2):
+            records = await asyncio.gather(
+                self._abci_response("/get/__fee_policy"),
+                self._abci_response("/get/chi_cost.S:value"),
+            )
+            policy = committed_fee_policy(*records)
+            if policy is not None:
+                return policy
+        raise AbciError("Fee policy and chi rate changed heights during the read")
+
+    async def _abci_query_value(self, path: str) -> Any:
+        response = await self._abci_response(path)
         if path == "/get/_accounts.policy" or path.startswith("/get/_accounts.records:"):
             return self._registry_value(path, response)
         byte_string = response["value"]
@@ -960,7 +976,11 @@ class XianAsync:
         (``chi_to_supply``), for a call whose simulation succeeds."""
         estimate = await self.estimate_chi(contract, function, kwargs, nonce=nonce)
         _require_executed(estimate["simulation"])
-        return estimate["estimated"], chi_to_supply(estimate["estimated"], contract, function)
+        policy = fee_policy_from_simulation(estimate["simulation"])
+        cap = policy["max_tx_chi"] if policy is not None else MAX_TX_CHI
+        return estimate["estimated"], chi_to_supply(
+            estimate["estimated"], contract, function, max_tx_chi=cap
+        )
 
     def _submission_settings(
         self,

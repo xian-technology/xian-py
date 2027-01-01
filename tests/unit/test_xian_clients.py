@@ -391,6 +391,21 @@ def _send_with_node(client, simulation, *, nonce=None, network_nonce=10):
     return outcome, simulate, broadcast
 
 
+def test_automatic_chi_stops_at_the_governed_cap():
+    client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
+    simulation = {
+        "status": 0,
+        "chi_used": 299,
+        "result": None,
+        "tx_fee_mode": "paid_metered",
+        "max_tx_chi": 300,
+        "chi_rate": "100",
+        "estimated_fee": "2.99",
+    }
+    outcome, _, _ = _send_with_node(client, simulation)
+    assert outcome.chi_supplied == 300
+
+
 @pytest.mark.parametrize("explicit_nonce", [None, 100])
 def test_automatic_chi_is_simulated_with_the_nonce_the_transaction_is_signed_with(
     explicit_nonce,
