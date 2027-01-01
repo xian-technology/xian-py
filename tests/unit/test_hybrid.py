@@ -268,7 +268,10 @@ def test_opened_wallet_reuses_its_verified_signing_keys(monkeypatch):
         w.sign_transaction({**p, "chain_id": "different"})
 
 
-def test_binary_native_payment_post_and_decode():
+@pytest.mark.parametrize(
+    "operation,tag,size", [("deposit", 1, 20281), ("pay", 2, 97241), ("withdraw", 3, 97742)]
+)
+def test_binary_native_payment_post_and_decode(operation, tag, size):
     import asyncio
     from base64 import b64encode
     from unittest.mock import patch
@@ -276,11 +279,11 @@ def test_binary_native_payment_post_and_decode():
     from xian_py.transaction import broadcast_tx_wait_async, decode_dict
 
     _, wallet = known()
-    record = b"XMP1\x02" + bytes(97236)
+    record = b"XMP1" + bytes([tag]) + bytes(size - 5)
     p = {
         **transfer(wallet.public_key),
         "contract": "con_native_shielded_pool",
-        "function": "pay",
+        "function": operation,
         "kwargs": {"record": b64encode(record).decode()},
     }
     tx = create_tx(p, wallet)

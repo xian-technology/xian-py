@@ -22,7 +22,6 @@ from xian_accounts.hybrid import (
     COMPACT_TAG,
     OPENING_KEY_BYTES,
     OPENING_TAG,
-    PAY_MAGIC,
     SCHEME,
     AccountRecord,
     compact_transaction,
@@ -635,7 +634,7 @@ async def _post_transaction(
     body = len(COMPACT_TAG) + AUTH_BYTES
     if raw.startswith(OPENING_TAG):
         body += OPENING_KEY_BYTES
-    binary = raw.startswith(_COMPACT_TAGS) and raw.startswith(PAY_MAGIC, body)
+    binary = raw.startswith(_COMPACT_TAGS) and raw.startswith(b"XMP1", body)
     if binary:
         request = {"headers": {"Content-Type": "application/octet-stream"}, "data": raw}
     else:

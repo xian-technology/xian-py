@@ -6,6 +6,10 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ## Unreleased
 
+### Breaking
+
+- Send strict native deposits and withdrawals through binary broadcast with the admission revision 8 account codec.
+
 ## 0.10.0 - 2027-01-01
 
 ### Added
